@@ -21,7 +21,11 @@ type principalContextKey struct{}
 func (verifier *Verifier) Require(policy EndpointPolicy, next http.Handler) (http.Handler, error) {
 	policy.Audience = strings.TrimSpace(policy.Audience)
 	policy.Capability = strings.TrimSpace(policy.Capability)
-	publicOrigin, err := canonicalPublicOrigin(policy.PublicOrigin)
+	var developmentHTTPHosts map[string]struct{}
+	if verifier != nil {
+		developmentHTTPHosts = verifier.developmentHTTPHosts
+	}
+	publicOrigin, err := canonicalPublicOrigin(policy.PublicOrigin, developmentHTTPHosts)
 	if verifier == nil || !identifierPattern.MatchString(policy.Audience) || !capabilityPattern.MatchString(policy.Capability) ||
 		err != nil || next == nil {
 		return nil, errors.New("runtime principal endpoint policy is invalid")
@@ -57,13 +61,13 @@ func PrincipalFromContext(ctx context.Context) (Principal, bool) {
 	return principal, ok
 }
 
-func canonicalPublicOrigin(value string) (string, error) {
+func canonicalPublicOrigin(value string, developmentHTTPHosts map[string]struct{}) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(value))
 	if err != nil || value != strings.TrimSpace(value) || parsed.Path != "" && parsed.Path != "/" ||
 		parsed.RawPath != "" || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		return "", ErrForbidden
 	}
-	canonical, err := canonicalTargetURI(strings.TrimRight(value, "/") + "/")
+	canonical, err := canonicalTargetURI(strings.TrimRight(value, "/")+"/", developmentHTTPHosts)
 	if err != nil {
 		return "", err
 	}

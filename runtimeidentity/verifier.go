@@ -124,29 +124,57 @@ func (store *MemoryReplayStore) Consume(ctx context.Context, key string, now, ex
 }
 
 type Verifier struct {
-	issuer string
-	path   string
-	replay ReplayStore
-	mutex  sync.RWMutex
-	keys   map[string]ed25519.PublicKey
+	issuer               string
+	path                 string
+	replay               ReplayStore
+	developmentHTTPHosts map[string]struct{}
+	mutex                sync.RWMutex
+	keys                 map[string]ed25519.PublicKey
+}
+
+type VerifierOptions struct {
+	Development          bool
+	DevelopmentHTTPHosts []string
 }
 
 func NewVerifier(issuer string, keys map[string]ed25519.PublicKey, replay ReplayStore) (*Verifier, error) {
+	return NewVerifierWithOptions(issuer, keys, replay, VerifierOptions{})
+}
+
+func NewVerifierWithOptions(
+	issuer string,
+	keys map[string]ed25519.PublicKey,
+	replay ReplayStore,
+	options VerifierOptions,
+) (*Verifier, error) {
 	issuer = strings.TrimRight(strings.TrimSpace(issuer), "/")
 	verificationKeys, err := copyVerificationKeys(keys)
-	if issuer == "" || err != nil || replay == nil {
+	developmentHTTPHosts, hostErr := normalizeDevelopmentHTTPHosts(options)
+	if issuer == "" || err != nil || hostErr != nil || replay == nil {
 		return nil, errors.New("runtime principal verifier configuration is invalid")
 	}
-	return &Verifier{issuer: issuer, keys: verificationKeys, replay: replay}, nil
+	return &Verifier{
+		issuer: issuer, keys: verificationKeys, replay: replay,
+		developmentHTTPHosts: developmentHTTPHosts,
+	}, nil
 }
 
 func LoadVerifier(issuer, trustBundlePath string, replay ReplayStore) (*Verifier, error) {
+	return LoadVerifierWithOptions(issuer, trustBundlePath, replay, VerifierOptions{})
+}
+
+func LoadVerifierWithOptions(
+	issuer string,
+	trustBundlePath string,
+	replay ReplayStore,
+	options VerifierOptions,
+) (*Verifier, error) {
 	trustBundlePath = strings.TrimSpace(trustBundlePath)
 	keys, err := readTrustBundle(trustBundlePath)
 	if err != nil {
 		return nil, err
 	}
-	verifier, err := NewVerifier(issuer, keys, replay)
+	verifier, err := NewVerifierWithOptions(issuer, keys, replay, options)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +213,10 @@ func (verifier *Verifier) VerifyRequest(
 	if err != nil {
 		return Principal{}, ErrForbidden
 	}
-	proofClaims, err := verifyProof(proof, accessToken, method, targetURI, principal.PublicKeyThumbprint, now)
+	proofClaims, err := verifyProof(
+		proof, accessToken, method, targetURI, principal.PublicKeyThumbprint, now,
+		verifier.developmentHTTPHosts,
+	)
 	if err != nil {
 		return Principal{}, ErrForbidden
 	}
@@ -294,12 +325,20 @@ type proofClaims struct {
 	ExpiresAt time.Time
 }
 
-func verifyProof(proof, accessToken, method, targetURI, accessTokenThumbprint string, now time.Time) (proofClaims, error) {
+func verifyProof(
+	proof string,
+	accessToken string,
+	method string,
+	targetURI string,
+	accessTokenThumbprint string,
+	now time.Time,
+	developmentHTTPHosts map[string]struct{},
+) (proofClaims, error) {
 	if proof == "" || proof != strings.TrimSpace(proof) || len(proof) > maxTokenBytes || method == "" ||
 		strings.TrimSpace(method) != method || accessTokenThumbprint == "" {
 		return proofClaims{}, ErrForbidden
 	}
-	canonicalTarget, err := canonicalTargetURI(targetURI)
+	canonicalTarget, err := canonicalTargetURI(targetURI, developmentHTTPHosts)
 	if err != nil || canonicalTarget != targetURI {
 		return proofClaims{}, ErrForbidden
 	}
@@ -360,7 +399,7 @@ func verifyProof(proof, accessToken, method, targetURI, accessTokenThumbprint st
 		return proofClaims{}, ErrForbidden
 	}
 	proofTokenID, err := base64.RawURLEncoding.DecodeString(payload.TokenID)
-	proofTarget, targetErr := canonicalTargetURI(payload.TargetURI)
+	proofTarget, targetErr := canonicalTargetURI(payload.TargetURI, developmentHTTPHosts)
 	issuedAt := time.Unix(payload.IssuedAt, 0).UTC()
 	now = now.UTC()
 	accessTokenDigest := sha256.Sum256([]byte(accessToken))
@@ -373,7 +412,7 @@ func verifyProof(proof, accessToken, method, targetURI, accessTokenThumbprint st
 	return proofClaims{TokenID: payload.TokenID, ExpiresAt: issuedAt.Add(maxProofAge + maxClockSkew)}, nil
 }
 
-func canonicalTargetURI(value string) (string, error) {
+func canonicalTargetURI(value string, developmentHTTPHosts map[string]struct{}) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(value))
 	if err != nil || value != strings.TrimSpace(value) || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil ||
 		parsed.Opaque != "" || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
@@ -388,7 +427,9 @@ func canonicalTargetURI(value string) (string, error) {
 		return "", ErrForbidden
 	}
 	if scheme == "http" && !localHost(hostname) {
-		return "", ErrForbidden
+		if _, allowed := developmentHTTPHosts[hostname]; !allowed {
+			return "", ErrForbidden
+		}
 	}
 	port := parsed.Port()
 	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
@@ -413,6 +454,35 @@ func canonicalTargetURI(value string) (string, error) {
 		return "", ErrForbidden
 	}
 	return scheme + "://" + host + path, nil
+}
+
+func normalizeDevelopmentHTTPHosts(options VerifierOptions) (map[string]struct{}, error) {
+	if len(options.DevelopmentHTTPHosts) > 16 || !options.Development && len(options.DevelopmentHTTPHosts) != 0 {
+		return nil, ErrForbidden
+	}
+	hosts := make(map[string]struct{}, len(options.DevelopmentHTTPHosts))
+	for _, value := range options.DevelopmentHTTPHosts {
+		host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
+		if host == "" || len(host) > 253 || net.ParseIP(host) != nil || localHost(host) {
+			return nil, ErrForbidden
+		}
+		for _, label := range strings.Split(host, ".") {
+			if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+				return nil, ErrForbidden
+			}
+			for _, character := range label {
+				if character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-' {
+					continue
+				}
+				return nil, ErrForbidden
+			}
+		}
+		if _, duplicate := hosts[host]; duplicate {
+			return nil, ErrForbidden
+		}
+		hosts[host] = struct{}{}
+	}
+	return hosts, nil
 }
 
 func normalizeAuthorization(value AuthorizationSnapshot) (AuthorizationSnapshot, error) {

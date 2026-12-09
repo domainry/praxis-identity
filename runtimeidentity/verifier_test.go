@@ -231,6 +231,40 @@ func TestRuntimePrincipalRejectsDuplicateProofClaimsAndInsecurePublicOrigin(t *t
 	}
 }
 
+func TestVerifierDevelopmentHTTPHostsAreExplicit(t *testing.T) {
+	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := consumer.NewMemoryReplayStore(16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]ed25519.PublicKey{"key-a": publicKey}
+	if _, err := consumer.NewVerifierWithOptions(
+		testIssuer, keys, replay,
+		consumer.VerifierOptions{DevelopmentHTTPHosts: []string{"llm-gateway"}},
+	); err == nil {
+		t.Fatal("development HTTP host accepted outside development mode")
+	}
+	verifier, err := consumer.NewVerifierWithOptions(
+		testIssuer, keys, replay,
+		consumer.VerifierOptions{Development: true, DevelopmentHTTPHosts: []string{"llm-gateway"}},
+	)
+	if err != nil {
+		t.Fatalf("explicit development HTTP host rejected: %v", err)
+	}
+	policy := consumer.EndpointPolicy{Audience: testAudience, Capability: testCapability}
+	policy.PublicOrigin = "http://llm-gateway:31940"
+	if _, err := verifier.Require(policy, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})); err != nil {
+		t.Fatalf("approved development public origin rejected: %v", err)
+	}
+	policy.PublicOrigin = "http://secret:31942"
+	if _, err := verifier.Require(policy, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})); err == nil {
+		t.Fatal("unapproved development public origin accepted")
+	}
+}
+
 func TestMemoryReplayStoreFailsClosedAtCapacity(t *testing.T) {
 	store, err := consumer.NewMemoryReplayStore(1)
 	if err != nil {
