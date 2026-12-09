@@ -140,7 +140,7 @@ func (value BootstrapSpec) Normalize() BootstrapSpec {
 func (value BootstrapSpec) Validate(now time.Time) error {
 	now = now.UTC()
 	if !ValidIdentity(value.TenantID) || !ValidIdentity(value.UserID) || !ValidIdentity(value.RuntimeID) || !ValidIdentity(value.ExecutionProfile) ||
-		!ValidIdentity(value.NodeID) || !ValidIdentity(value.Audience) || !digestPattern.MatchString(value.ImageDigest) ||
+		!ValidOptionalNodeID(value.NodeID) || !ValidIdentity(value.Audience) || !digestPattern.MatchString(value.ImageDigest) ||
 		!ValidFencingToken(value.FencingToken) || value.Authorization.Validate() != nil ||
 		value.ExpiresAt.IsZero() || !value.ExpiresAt.After(now) || value.ExpiresAt.After(now.Add(MaxBootstrapTTL)) {
 		return ErrInvalid
@@ -287,6 +287,11 @@ func ClaimsFromBootstrap(value Bootstrap, issuer string, ttl time.Duration) (Pri
 
 func ValidIdentity(value string) bool {
 	return identityPattern.MatchString(strings.TrimSpace(value))
+}
+
+func ValidOptionalNodeID(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "" || ValidIdentity(value)
 }
 
 func ValidCapability(value string) bool {

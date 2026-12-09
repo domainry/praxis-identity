@@ -41,6 +41,16 @@ func TestBootstrapSpecNormalizesAndValidatesBoundedScope(t *testing.T) {
 	if !errors.Is(invalid.Validate(now), ErrInvalid) {
 		t.Fatal("invalid image digest accepted")
 	}
+	kubernetes := spec
+	kubernetes.NodeID = ""
+	if err := kubernetes.Validate(now); err != nil {
+		t.Fatalf("node-independent Kubernetes bootstrap rejected: %v", err)
+	}
+	invalid = spec
+	invalid.NodeID = "invalid node"
+	if !errors.Is(invalid.Validate(now), ErrInvalid) {
+		t.Fatal("malformed optional node identity accepted")
+	}
 }
 
 func TestBootstrapProofBindsIDKeyAndNonce(t *testing.T) {

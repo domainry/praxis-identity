@@ -95,7 +95,7 @@ func publicKeyID(publicKey ed25519.PublicKey) string {
 func (signer *Ed25519Signer) Issue(claims domain.PrincipalClaims) (string, error) {
 	if signer == nil || len(signer.privateKey) != ed25519.PrivateKeySize || claims.Issuer == "" || claims.Subject == "" ||
 		!domain.ValidIdentity(claims.Audience) || claims.TokenID == "" || !domain.ValidIdentity(claims.TenantID) || !domain.ValidIdentity(claims.UserID) ||
-		!domain.ValidIdentity(claims.RuntimeID) || !domain.ValidIdentity(claims.ExecutionProfile) || !domain.ValidIdentity(claims.NodeID) ||
+		!domain.ValidIdentity(claims.RuntimeID) || !domain.ValidIdentity(claims.ExecutionProfile) || !domain.ValidOptionalNodeID(claims.NodeID) ||
 		!domain.ValidImageDigest(claims.ImageDigest) || !domain.ValidFencingRevision(claims.FencingRevision) || claims.Subject != "runtime:"+claims.RuntimeID ||
 		claims.Authorization.Normalize().Validate() != nil || claims.Assurance != domain.RuntimeKeyAssurance ||
 		claims.PublicKeyThumbprint == "" || claims.IssuedAt.IsZero() || !claims.ExpiresAt.After(claims.IssuedAt) {
@@ -341,7 +341,7 @@ func (signer *Ed25519Signer) Verify(token, issuer, audience string, now time.Tim
 	if payload.Issuer != strings.TrimRight(strings.TrimSpace(issuer), "/") || payload.Audience != strings.TrimSpace(audience) ||
 		!domain.ValidIdentity(payload.Audience) || payload.Principal != "runtime" || payload.Subject != "runtime:"+payload.RuntimeID || tokenIDErr != nil || len(tokenID) != 16 ||
 		!domain.ValidIdentity(payload.TenantID) || !domain.ValidIdentity(payload.UserID) || !domain.ValidIdentity(payload.RuntimeID) || !domain.ValidIdentity(payload.ExecutionProfile) ||
-		!domain.ValidIdentity(payload.NodeID) || !domain.ValidImageDigest(payload.ImageDigest) || !domain.ValidFencingRevision(payload.FencingRevision) || thumbprintErr != nil || len(thumbprint) != 32 ||
+		!domain.ValidOptionalNodeID(payload.NodeID) || !domain.ValidImageDigest(payload.ImageDigest) || !domain.ValidFencingRevision(payload.FencingRevision) || thumbprintErr != nil || len(thumbprint) != 32 ||
 		payload.Authorization.Normalize().Validate() != nil || payload.Assurance != domain.RuntimeKeyAssurance || len(payload.Methods) != 2 ||
 		payload.Methods[0] != "bootstrap_secret" || payload.Methods[1] != "runtime_key" || now.Before(notBefore.Add(-30*time.Second)) ||
 		!now.Before(expiresAt) || !expiresAt.After(issuedAt) || expiresAt.Sub(issuedAt) > time.Hour || issuedAt.After(now.Add(30*time.Second)) {

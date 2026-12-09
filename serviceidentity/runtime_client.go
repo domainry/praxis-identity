@@ -369,7 +369,7 @@ func normalizeRuntimeBootstrapRequest(value RuntimeBootstrapRequest) RuntimeBoot
 
 func validRuntimeBootstrapRequest(value RuntimeBootstrapRequest) bool {
 	if !identifierPattern.MatchString(value.TenantID) || !identifierPattern.MatchString(value.UserID) || !identifierPattern.MatchString(value.RuntimeID) ||
-		!identifierPattern.MatchString(value.ExecutionProfile) || !identifierPattern.MatchString(value.NodeID) || !identifierPattern.MatchString(value.Audience) ||
+		!identifierPattern.MatchString(value.ExecutionProfile) || !validOptionalNodeID(value.NodeID) || !identifierPattern.MatchString(value.Audience) ||
 		!imageDigestPattern.MatchString(value.ImageDigest) || len(value.FencingToken) < 16 || len(value.FencingToken) > 256 || strings.ContainsAny(value.FencingToken, "\x00\r\n") ||
 		value.TTL < time.Second || value.TTL > maximumBootstrapTTL || value.TTL%time.Second != 0 || len(value.Capabilities) == 0 || len(value.Capabilities) > 32 {
 		return false
@@ -384,7 +384,7 @@ func validRuntimeBootstrapRequest(value RuntimeBootstrapRequest) bool {
 
 func validRuntimePrincipalIntrospection(value RuntimePrincipalIntrospection) bool {
 	if !identifierPattern.MatchString(value.TenantID) || !identifierPattern.MatchString(value.UserID) || !identifierPattern.MatchString(value.RuntimeID) ||
-		!identifierPattern.MatchString(value.ExecutionProfile) || !identifierPattern.MatchString(value.NodeID) || !identifierPattern.MatchString(value.Audience) ||
+		!identifierPattern.MatchString(value.ExecutionProfile) || !validOptionalNodeID(value.NodeID) || !identifierPattern.MatchString(value.Audience) ||
 		!imageDigestPattern.MatchString(value.ImageDigest) || !authorizationValuePattern.MatchString(value.FencingRevision) || !authorizationValuePattern.MatchString(value.AuthorizationRevision) ||
 		!authorizationValuePattern.MatchString(value.Assurance) || value.PublicKeyThumbprint == "" || len(value.PublicKeyThumbprint) > 256 ||
 		len(value.CapabilityGrants) == 0 || len(value.CapabilityGrants) > 32 {
@@ -404,6 +404,11 @@ func validConnectionTicket(value ConnectionTicket) bool {
 		identifierPattern.MatchString(strings.TrimSpace(value.NodeID)) && identifierPattern.MatchString(strings.TrimSpace(value.Audience)) &&
 		identifierPattern.MatchString(strings.TrimSpace(value.RouteID)) && identifierPattern.MatchString(strings.TrimSpace(value.Purpose)) &&
 		authorizationValuePattern.MatchString(strings.TrimSpace(value.AuthorizationRevision)) && validPublicKeyThumbprint(value.ProofKeyThumbprint)
+}
+
+func validOptionalNodeID(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "" || identifierPattern.MatchString(value)
 }
 
 func validPublicKeyThumbprint(value string) bool {

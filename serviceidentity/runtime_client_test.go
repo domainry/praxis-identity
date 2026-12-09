@@ -79,6 +79,36 @@ func TestRuntimeIdentityClientUsesExactGrantAndRedactsCredentials(t *testing.T) 
 	}
 }
 
+func TestRuntimeIdentityClientAllowsNodeIndependentBootstrap(t *testing.T) {
+	client := runtimeIdentityTestClient(t, func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case exchangePath:
+			return runtimeIdentityExchangeResponse(request, "runtime_identity_bootstrap", "create")
+		case runtimeBootstrapPath:
+			var payload struct {
+				NodeID string `json:"node_id"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&payload); err != nil || payload.NodeID != "" {
+				t.Fatalf("unexpected Kubernetes bootstrap payload: %+v err=%v", payload, err)
+			}
+			return clientJSONResponse(http.StatusCreated, map[string]any{
+				"bootstrap_id": "bootstrap-kubernetes", "bootstrap_secret": "bootstrap-secret",
+				"expires_at": clientTestNow.Add(time.Minute),
+			}), nil
+		default:
+			return nil, errors.New("unexpected path")
+		}
+	})
+	_, err := client.IssueRuntimeBootstrap(t.Context(), RuntimeBootstrapRequest{
+		TenantID: "tenant-a", UserID: "user-a", RuntimeID: "runtime-a", ExecutionProfile: "standard",
+		ImageDigest: "sha256:" + strings.Repeat("a", 64), FencingToken: "fencing-token-0001",
+		Audience: "praxis-runtime", Capabilities: []string{"code.runtime.execute"}, TTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("node-independent bootstrap rejected: %v", err)
+	}
+}
+
 func TestRuntimeFencingContractMatchesIdentityDomain(t *testing.T) {
 	token, err := RuntimeFencingToken("runtime-a", "owner-a", 7)
 	if err != nil {
