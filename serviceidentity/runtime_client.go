@@ -3,12 +3,15 @@ package serviceidentity
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,6 +31,24 @@ var (
 	imageDigestPattern        = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	authorizationValuePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
 )
+
+func RuntimeFencingToken(runtimeID, runtimeOwnerKey string, revision uint64) (string, error) {
+	runtimeID = strings.TrimSpace(runtimeID)
+	runtimeOwnerKey = strings.TrimSpace(runtimeOwnerKey)
+	if !identifierPattern.MatchString(runtimeID) || !identifierPattern.MatchString(runtimeOwnerKey) || revision == 0 {
+		return "", ErrRuntimeIdentity
+	}
+	return "praxis-runtime-fencing-v1:" + runtimeID + ":" + runtimeOwnerKey + ":" + strconv.FormatUint(revision, 10), nil
+}
+
+func RuntimeFencingRevision(token string) (string, error) {
+	token = strings.TrimSpace(token)
+	if len(token) < 16 || len(token) > 256 || strings.ContainsAny(token, "\x00\r\n") {
+		return "", ErrRuntimeIdentity
+	}
+	digest := sha256.Sum256([]byte("praxis-runtime-fencing-revision-v1\x00" + token))
+	return base64.RawURLEncoding.EncodeToString(digest[:]), nil
+}
 
 type RuntimeBootstrapRequest struct {
 	TenantID         string

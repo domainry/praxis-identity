@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	runtimeidentitydomain "github.com/domainry/praxis-identity/internal/domain/runtimeidentity"
 )
 
 func TestRuntimeIdentityClientUsesExactGrantAndRedactsCredentials(t *testing.T) {
@@ -40,6 +42,21 @@ func TestRuntimeIdentityClientUsesExactGrantAndRedactsCredentials(t *testing.T) 
 	}
 	if formatted := fmt.Sprintf("%v %#v", credential, credential); strings.Contains(formatted, "bootstrap-secret") {
 		t.Fatalf("credential formatter leaked secret: %s", formatted)
+	}
+}
+
+func TestRuntimeFencingContractMatchesIdentityDomain(t *testing.T) {
+	token, err := RuntimeFencingToken("runtime-a", "owner-a", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicRevision, err := RuntimeFencingRevision(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	internalRevision, err := runtimeidentitydomain.FencingRevision(token)
+	if err != nil || publicRevision != internalRevision {
+		t.Fatalf("public=%q internal=%q err=%v", publicRevision, internalRevision, err)
 	}
 }
 
