@@ -200,6 +200,12 @@ func Run(ctx context.Context, config Config) error {
 	if err != nil {
 		return err
 	}
+	permissionCatalogRoutes, err := servicehttp.NewPermissionCatalogRoutes(
+		binding.Permissions(), serviceSigner, config.RuntimeIssuer,
+	)
+	if err != nil {
+		return err
+	}
 	identityMiddleware, err := identityhttp.NewMiddleware(binding)
 	if err != nil {
 		return err
@@ -215,6 +221,7 @@ func Run(ctx context.Context, config Config) error {
 	praxisRoutes := http.NewServeMux()
 	praxisRoutes.Handle(frontendhttp.ModuleBasePath+"/", frontendRoutes)
 	praxisRoutes.Handle("/praxis/public/service-principals/exchange", serviceRoutes)
+	praxisRoutes.Handle("/praxis/service/permission-catalog/v1/", permissionCatalogRoutes)
 	praxisRoutes.Handle("/praxis/management/service-workload-keys", managementRoutes)
 	praxisRoutes.Handle("/praxis/management/service-workload-keys/", managementRoutes)
 	praxisRoutes.Handle("/", runtimeRoutes)
