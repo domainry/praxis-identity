@@ -20,9 +20,11 @@ import (
 )
 
 const (
-	developmentAdminPassword = "Domainry!123"
-	administratorRoleKey     = "praxis_tenant_administrator"
-	administratorRoleOwner   = "application:praxis_identity"
+	developmentAdminPassword             = "Domainry!123"
+	developmentBrowserApplications       = "praxis-console=http://127.0.0.1:31800/auth/callback|http://localhost:31800/auth/callback|http://127.0.0.1:31800/api/code/v1/auth/callback|http://localhost:31800/api/code/v1/auth/callback,praxis-control=http://127.0.0.1:31800/api/code/v1/auth/callback|http://localhost:31800/api/code/v1/auth/callback"
+	developmentBrowserApplicationSecrets = "praxis-console=praxis-console-local-browser-credential-2026,praxis-control=praxis-control-local-browser-credential-2026"
+	administratorRoleKey                 = "praxis_tenant_administrator"
+	administratorRoleOwner               = "application:praxis_identity"
 )
 
 type InitialTenantConfig struct {
@@ -80,7 +82,7 @@ func initialTenantConfigFromEnvironment(tenantID identitysdk.TenantID, applicati
 	return config, nil
 }
 
-func configureIdentityModuleEnvironment(config InitialTenantConfig) (func(), error) {
+func configureIdentityModuleEnvironment(config InitialTenantConfig, applicationEnvironment string) (func(), error) {
 	type previousValue struct {
 		value   string
 		present bool
@@ -88,6 +90,19 @@ func configureIdentityModuleEnvironment(config InitialTenantConfig) (func(), err
 	values := map[string]string{
 		"AUTH_DEFAULT_PASSWORD":                     config.AdminPassword,
 		"AUTH_INITIAL_CREDENTIAL_ROTATION_REQUIRED": strconv.FormatBool(config.InitialCredentialRotationRequired),
+	}
+	production := applicationEnvironment == "prod" || applicationEnvironment == "production"
+	if production {
+		if strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_APPLICATIONS")) == "" || strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_CREDENTIALS")) == "" {
+			return nil, errors.New("production Identity browser applications and credentials are required")
+		}
+	} else {
+		if strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_APPLICATIONS")) == "" {
+			values["IDENTITY_GLOBAL_BROWSER_APPLICATIONS"] = developmentBrowserApplications
+		}
+		if strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_CREDENTIALS")) == "" {
+			values["IDENTITY_GLOBAL_BROWSER_CREDENTIALS"] = developmentBrowserApplicationSecrets
+		}
 	}
 	previous := make(map[string]previousValue, len(values))
 	for key, value := range values {

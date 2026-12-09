@@ -5,8 +5,8 @@ go 1.27.4
 require (
 	github.com/domainry/domainry-audit v0.1.52
 	github.com/domainry/domainry-foundation v0.2.40
-	github.com/domainry/domainry-identity v0.2.112
-	github.com/domainry/domainry-identity-sdk v0.1.54
+	github.com/domainry/domainry-identity v0.2.114
+	github.com/domainry/domainry-identity-sdk v0.1.56
 	github.com/domainry/domainry-metadata v0.1.45
 	github.com/domainry/domainry-orm v0.1.37
 	github.com/go-sql-driver/mysql v1.10.0

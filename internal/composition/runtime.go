@@ -62,6 +62,10 @@ func ConfigFromEnvironment() (Config, error) {
 		return Config{}, err
 	}
 	applicationEnvironment := strings.ToLower(environment("APP_ENV", environment("GO_ENV", environment("NODE_ENV", "development"))))
+	if (applicationEnvironment == "prod" || applicationEnvironment == "production") &&
+		(strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_APPLICATIONS")) == "" || strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_CREDENTIALS")) == "") {
+		return Config{}, errors.New("production Identity browser applications and credentials are required")
+	}
 	identityTenant := identitysdk.TenantID(environment("PRAXIS_IDENTITY_TENANT_ID", "tenant-default"))
 	initialTenant, err := initialTenantConfigFromEnvironment(identityTenant, applicationEnvironment)
 	if err != nil {
@@ -124,7 +128,7 @@ func Run(ctx context.Context, config Config) error {
 	if err := tenants.Prepare(ctx, migrations); err != nil {
 		return fmt.Errorf("prepare Praxis Identity tenant catalog: %w", err)
 	}
-	restoreIdentityEnvironment, err := configureIdentityModuleEnvironment(config.InitialTenant)
+	restoreIdentityEnvironment, err := configureIdentityModuleEnvironment(config.InitialTenant, config.Environment)
 	if err != nil {
 		return err
 	}
