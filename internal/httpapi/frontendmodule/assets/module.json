@@ -41,7 +41,8 @@
       "methods": [
         "GET",
         "POST"
-      ]
+      ],
+      "browser_session_path": "/api/identity/v1/auth"
     }
   ],
   "locales": [

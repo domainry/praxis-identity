@@ -21,8 +21,8 @@ import (
 
 const (
 	developmentAdminPassword             = "Domainry!123"
-	developmentBrowserApplications       = "praxis-console=http://127.0.0.1:31800/auth/callback|http://localhost:31800/auth/callback|http://127.0.0.1:31800/api/code/v1/auth/callback|http://localhost:31800/api/code/v1/auth/callback,praxis-control=http://127.0.0.1:31800/api/code/v1/auth/callback|http://localhost:31800/api/code/v1/auth/callback"
-	developmentBrowserApplicationSecrets = "praxis-console=praxis-console-local-browser-credential-2026,praxis-control=praxis-control-local-browser-credential-2026"
+	developmentBrowserApplications       = "praxis-console=http://127.0.0.1:31800/auth/callback|http://localhost:31800/auth/callback,praxis-control=http://127.0.0.1:31800/api/code/v1/auth/callback|http://localhost:31800/api/code/v1/auth/callback,praxis-identity=http://127.0.0.1:31800/api/identity/v1/auth/callback|http://localhost:31800/api/identity/v1/auth/callback,praxis-llm-usage=http://127.0.0.1:31800/api/usage/v1/auth/callback|http://localhost:31800/api/usage/v1/auth/callback,praxis-secret=http://127.0.0.1:31800/api/secret/v1/auth/callback|http://localhost:31800/api/secret/v1/auth/callback"
+	developmentBrowserApplicationSecrets = "praxis-console=praxis-console-local-browser-credential-2026,praxis-control=praxis-control-local-browser-credential-2026,praxis-identity=praxis-identity-local-browser-credential-2026,praxis-llm-usage=praxis-llm-usage-local-browser-credential-2026,praxis-secret=praxis-secret-local-browser-credential-2026"
 	administratorRoleKey                 = "praxis_tenant_administrator"
 	administratorRoleOwner               = "application:praxis_identity"
 )

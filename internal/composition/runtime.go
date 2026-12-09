@@ -12,7 +12,9 @@ import (
 	"time"
 
 	identitysdk "github.com/domainry/domainry-identity-sdk"
+	identitybrowser "github.com/domainry/domainry-identity-sdk/browsergateway"
 	"github.com/domainry/praxis-identity/internal/composition/databasehost"
+	browseridentity "github.com/domainry/praxis-identity/internal/httpapi/browseridentity"
 	frontendhttp "github.com/domainry/praxis-identity/internal/httpapi/frontendmodule"
 	identityhttp "github.com/domainry/praxis-identity/internal/httpapi/identitymodule"
 	runtimehttp "github.com/domainry/praxis-identity/internal/httpapi/runtimeidentity"
@@ -222,8 +224,23 @@ func Run(ctx context.Context, config Config) error {
 	if err != nil {
 		return fmt.Errorf("open Praxis Identity frontend module: %w", err)
 	}
+	browserGateway, err := identitybrowser.New(binding, identitybrowser.Config{
+		AllowGlobalApplication: true,
+		ApplicationKey:         identityApplicationKey,
+		Cookie: identitybrowser.CookieConfig{
+			Name: "praxis_identity_refresh", Path: browseridentity.BasePath, Secure: config.Environment == "prod" || config.Environment == "production", SameSite: http.SameSiteLaxMode,
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("open Praxis Identity browser session: %w", err)
+	}
+	browserRoutes, err := browseridentity.NewRoutes(browserGateway)
+	if err != nil {
+		return err
+	}
 	praxisRoutes := http.NewServeMux()
 	praxisRoutes.Handle(frontendhttp.ModuleBasePath+"/", frontendRoutes)
+	praxisRoutes.Handle(browseridentity.BasePath+"/", browserRoutes)
 	praxisRoutes.Handle("/praxis/public/service-principals/exchange", serviceRoutes)
 	praxisRoutes.Handle("/praxis/service/permission-catalog/v1/", permissionCatalogRoutes)
 	praxisRoutes.Handle("/praxis/management/service-workload-keys", managementRoutes)
