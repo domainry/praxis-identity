@@ -65,7 +65,7 @@ func ConfigFromEnvironment() (Config, error) {
 	}
 	applicationEnvironment := strings.ToLower(environment("APP_ENV", environment("GO_ENV", environment("NODE_ENV", "development"))))
 	if (applicationEnvironment == "prod" || applicationEnvironment == "production") &&
-		(strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_APPLICATIONS")) == "" || strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_CREDENTIALS")) == "") {
+		(strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_APPLICATIONS")) == "" || !environmentValueOrFileConfigured("IDENTITY_GLOBAL_BROWSER_CREDENTIALS") || strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_CATALOG_SOURCE_OWNERS")) == "") {
 		return Config{}, errors.New("production Identity browser applications and credentials are required")
 	}
 	identityTenant := identitysdk.TenantID(environment("PRAXIS_IDENTITY_TENANT_ID", "tenant-default"))

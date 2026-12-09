@@ -23,6 +23,7 @@ const (
 	developmentAdminPassword             = "Domainry!123"
 	developmentBrowserApplications       = "praxis-console=http://127.0.0.1:31800/auth/callback|http://localhost:31800/auth/callback,praxis-control=http://127.0.0.1:31800/api/code/v1/auth/callback|http://localhost:31800/api/code/v1/auth/callback,praxis-identity=http://127.0.0.1:31800/api/identity/v1/auth/callback|http://localhost:31800/api/identity/v1/auth/callback,praxis-llm-usage=http://127.0.0.1:31800/api/usage/v1/auth/callback|http://localhost:31800/api/usage/v1/auth/callback,praxis-secret=http://127.0.0.1:31800/api/secret/v1/auth/callback|http://localhost:31800/api/secret/v1/auth/callback"
 	developmentBrowserApplicationSecrets = "praxis-console=praxis-console-local-browser-credential-2026,praxis-control=praxis-control-local-browser-credential-2026,praxis-identity=praxis-identity-local-browser-credential-2026,praxis-llm-usage=praxis-llm-usage-local-browser-credential-2026,praxis-secret=praxis-secret-local-browser-credential-2026"
+	developmentCatalogSourceOwners       = "praxis-console=application:praxis-console|project:praxis-console|module:audit|module:metadata|module:lifecycle|module:integration|module:knowledge|module:monitoring|module:notification|module:report|module:scheduler|module:delivery|runtime:appschema|runtime:automation|runtime:businessevents|runtime:discovery|runtime:dispatch|runtime:notifications|runtime:operations|runtime:publicationhandoff|runtime:records|runtime:root|runtime:tenantprovision|runtime:uploads|runtime:workflows|runtime:builtin,praxis-control=service:praxis-control"
 	administratorRoleKey                 = "praxis_tenant_administrator"
 	administratorRoleOwner               = "application:praxis_identity"
 )
@@ -93,7 +94,7 @@ func configureIdentityModuleEnvironment(config InitialTenantConfig, applicationE
 	}
 	production := applicationEnvironment == "prod" || applicationEnvironment == "production"
 	if production {
-		if strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_APPLICATIONS")) == "" || strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_CREDENTIALS")) == "" {
+		if strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_APPLICATIONS")) == "" || !environmentValueOrFileConfigured("IDENTITY_GLOBAL_BROWSER_CREDENTIALS") || strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_CATALOG_SOURCE_OWNERS")) == "" {
 			return nil, errors.New("production Identity browser applications and credentials are required")
 		}
 	} else {
@@ -102,6 +103,9 @@ func configureIdentityModuleEnvironment(config InitialTenantConfig, applicationE
 		}
 		if strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_CREDENTIALS")) == "" {
 			values["IDENTITY_GLOBAL_BROWSER_CREDENTIALS"] = developmentBrowserApplicationSecrets
+		}
+		if strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_CATALOG_SOURCE_OWNERS")) == "" {
+			values["IDENTITY_GLOBAL_CATALOG_SOURCE_OWNERS"] = developmentCatalogSourceOwners
 		}
 	}
 	previous := make(map[string]previousValue, len(values))
@@ -131,6 +135,10 @@ func configureIdentityModuleEnvironment(config InitialTenantConfig, applicationE
 			}
 		})
 	}, nil
+}
+
+func environmentValueOrFileConfigured(name string) bool {
+	return strings.TrimSpace(os.Getenv(name)) != "" || strings.TrimSpace(os.Getenv(name+"_FILE")) != ""
 }
 
 func identityDatabaseHandle(database *databasehost.Host, migrations *databasehost.MigrationCoordinator, tenants *databasehost.TenantCatalog) identitysdk.DatabaseHandle {
