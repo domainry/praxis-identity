@@ -43,11 +43,12 @@ var (
 )
 
 type ClientConfig struct {
-	Endpoint       string
-	ApplicationKey string
-	KeyID          string
-	PrivateKeyFile string
-	Development    bool
+	Endpoint        string
+	ApplicationKey  string
+	KeyID           string
+	PrivateKeyFile  string
+	Development     bool
+	DevelopmentHost string
 }
 
 type Client struct {
@@ -85,7 +86,11 @@ func (Token) String() string { return "[redacted]" }
 func (Token) GoString() string { return "[redacted]" }
 
 func NewClient(config ClientConfig) (*Client, error) {
-	endpoint, err := validateClientEndpoint(config.Endpoint, config.Development)
+	developmentHost, err := normalizeDevelopmentHost(config.DevelopmentHost, config.Development)
+	if err != nil {
+		return nil, err
+	}
+	endpoint, err := validateClientEndpoint(config.Endpoint, config.Development, developmentHost)
 	if err != nil || !identifierPattern.MatchString(strings.TrimSpace(config.ApplicationKey)) ||
 		!identifierPattern.MatchString(strings.TrimSpace(config.KeyID)) {
 		return nil, errors.New("service identity client configuration is invalid")
@@ -99,7 +104,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	httpClient, err := newClientHTTPClient(endpoint, config.Development)
+	httpClient, err := newClientHTTPClient(endpoint, config.Development, developmentHost)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +336,7 @@ func readPrivateKey(path string) (ed25519.PrivateKey, error) {
 	return privateKey, nil
 }
 
-func validateClientEndpoint(raw string, development bool) (*url.URL, error) {
+func validateClientEndpoint(raw string, development bool, developmentHost string) (*url.URL, error) {
 	endpoint, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
 		endpoint.RawPath != "" || endpoint.Path != "" && endpoint.Path != "/" {
@@ -340,7 +345,9 @@ func validateClientEndpoint(raw string, development bool) (*url.URL, error) {
 	host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
 	scheme := strings.ToLower(endpoint.Scheme)
 	loopbackHost := host == "localhost" || host == "127.0.0.1" || host == "::1"
-	if host == "" || scheme != "https" && (!development || scheme != "http" || !loopbackHost) || loopbackHost && !development {
+	developmentServiceHost := development && developmentHost != "" && host == developmentHost
+	developmentHTTP := development && scheme == "http" && (loopbackHost || developmentServiceHost)
+	if host == "" || scheme != "https" && !developmentHTTP || loopbackHost && !development {
 		return nil, errors.New("service identity endpoint must use HTTPS")
 	}
 	port := endpoint.Port()
@@ -361,11 +368,12 @@ func validateClientEndpoint(raw string, development bool) (*url.URL, error) {
 	return endpoint, nil
 }
 
-func newClientHTTPClient(endpoint *url.URL, development bool) (*http.Client, error) {
+func newClientHTTPClient(endpoint *url.URL, development bool, developmentHost string) (*http.Client, error) {
 	if endpoint == nil {
 		return nil, errors.New("service identity endpoint is required")
 	}
 	host, port := endpoint.Hostname(), endpoint.Port()
+	developmentServiceHost := development && developmentHost != "" && host == developmentHost
 	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
 		Proxy: nil,
@@ -382,7 +390,7 @@ func newClientHTTPClient(endpoint *url.URL, development bool) (*http.Client, err
 				return nil, ErrExchange
 			}
 			for _, candidate := range addresses {
-				if !allowedClientAddress(candidate, development) {
+				if !allowedClientAddress(candidate, development, developmentServiceHost) {
 					return nil, ErrExchange
 				}
 			}
@@ -428,7 +436,7 @@ func resolveClientAddresses(ctx context.Context, host string) ([]netip.Addr, err
 	return result, nil
 }
 
-func allowedClientAddress(address netip.Addr, development bool) bool {
+func allowedClientAddress(address netip.Addr, development bool, developmentServiceHost bool) bool {
 	address = address.Unmap()
 	if !address.IsValid() || address.IsUnspecified() || address.IsMulticast() || address.IsLinkLocalUnicast() ||
 		address.IsLinkLocalMulticast() || carrierGradeNAT.Contains(address) || address == awsMetadataIPv6 {
@@ -437,7 +445,32 @@ func allowedClientAddress(address netip.Addr, development bool) bool {
 	if address.IsLoopback() {
 		return development
 	}
+	if developmentServiceHost {
+		return address.IsPrivate()
+	}
 	return true
+}
+
+func normalizeDevelopmentHost(raw string, development bool) (string, error) {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	if host == "" {
+		return "", nil
+	}
+	if !development || net.ParseIP(host) != nil || host == "localhost" || len(host) > 253 {
+		return "", errors.New("service identity development host is invalid")
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", errors.New("service identity development host is invalid")
+		}
+		for _, character := range label {
+			if character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-' {
+				continue
+			}
+			return "", errors.New("service identity development host is invalid")
+		}
+	}
+	return host, nil
 }
 
 func exactJSONContentType(value string) bool {

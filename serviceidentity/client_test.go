@@ -170,6 +170,22 @@ func TestClientRejectsUnsafeEndpointAndPrivateKeyFiles(t *testing.T) {
 			}
 		})
 	}
+	development := base
+	development.Endpoint = "http://identity:31810"
+	development.Development = true
+	development.DevelopmentHost = "identity"
+	if _, err := NewClient(development); err != nil {
+		t.Fatalf("explicit local Docker Identity host rejected: %v", err)
+	}
+	development.DevelopmentHost = "other-service"
+	if _, err := NewClient(development); err == nil {
+		t.Fatal("unapproved local Docker Identity host accepted")
+	}
+	development.Development = false
+	development.DevelopmentHost = "identity"
+	if _, err := NewClient(development); err == nil {
+		t.Fatal("development Identity host accepted in production")
+	}
 
 	worldReadable := writeClientPrivateKey(t, privateKey, 0o644)
 	candidate := base
