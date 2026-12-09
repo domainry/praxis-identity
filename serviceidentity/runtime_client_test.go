@@ -1,0 +1,90 @@
+package serviceidentity
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRuntimeIdentityClientUsesExactGrantAndRedactsCredentials(t *testing.T) {
+	client := runtimeIdentityTestClient(t, func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case exchangePath:
+			return runtimeIdentityExchangeResponse(request, "runtime_identity_bootstrap", "create")
+		case runtimeBootstrapPath:
+			if request.Header.Get("Authorization") != "Bearer service-token" {
+				t.Fatal("runtime bootstrap request did not use service principal")
+			}
+			return clientJSONResponse(http.StatusCreated, map[string]any{
+				"bootstrap_id": "bootstrap-a", "bootstrap_secret": "bootstrap-secret",
+				"expires_at": clientTestNow.Add(time.Minute),
+			}), nil
+		default:
+			t.Fatalf("unexpected path %s", request.URL.Path)
+			return nil, errors.New("unexpected path")
+		}
+	})
+	credential, err := client.IssueRuntimeBootstrap(t.Context(), RuntimeBootstrapRequest{
+		TenantID: "tenant-a", UserID: "user-a", RuntimeID: "runtime-a", ExecutionProfile: "standard",
+		NodeID: "node-a", ImageDigest: "sha256:" + strings.Repeat("a", 64), FencingToken: "fencing-token-0001",
+		Audience: "praxis-runtime", Capabilities: []string{"code.runtime.execute"}, TTL: time.Minute,
+	})
+	if err != nil || credential.BootstrapID != "bootstrap-a" || credential.BootstrapSecret != "bootstrap-secret" {
+		t.Fatalf("credential=%v err=%v", credential, err)
+	}
+	if formatted := fmt.Sprintf("%v %#v", credential, credential); strings.Contains(formatted, "bootstrap-secret") {
+		t.Fatalf("credential formatter leaked secret: %s", formatted)
+	}
+}
+
+func TestRuntimeIdentityClientRejectsUnknownPrincipalResponse(t *testing.T) {
+	client := runtimeIdentityTestClient(t, func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case exchangePath:
+			return runtimeIdentityExchangeResponse(request, "runtime_identity_principal", "introspect")
+		case runtimeIntrospectionPath:
+			return clientJSONResponse(http.StatusOK, map[string]any{"active": false, "access_token": "must-not-leak"}), nil
+		default:
+			return nil, errors.New("unexpected path")
+		}
+	})
+	_, err := client.IntrospectRuntimePrincipal(t.Context(), "tenant-a", "runtime-token", "praxis-runtime")
+	if !errors.Is(err, ErrRuntimeIdentity) || strings.Contains(err.Error(), "must-not-leak") || strings.Contains(err.Error(), "runtime-token") {
+		t.Fatalf("unsafe introspection error: %v", err)
+	}
+}
+
+func runtimeIdentityTestClient(t *testing.T, transport clientRoundTripper) *Client {
+	t.Helper()
+	privateKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{8}, ed25519.SeedSize))
+	client, err := NewClient(ClientConfig{
+		Endpoint: "http://127.0.0.1:31941", ApplicationKey: "praxis-control", KeyID: "control-key-a",
+		PrivateKeyFile: writeClientPrivateKey(t, privateKey, 0o600), Development: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.http = &http.Client{Transport: transport}
+	client.now = func() time.Time { return clientTestNow }
+	client.random = bytes.NewReader(bytes.Repeat([]byte{9}, 256))
+	return client
+}
+
+func runtimeIdentityExchangeResponse(request *http.Request, resource, action string) (*http.Response, error) {
+	var input exchangeClientRequest
+	if json.NewDecoder(request.Body).Decode(&input) != nil || input.Audience != runtimeIdentityAudience || len(input.Grants) != 1 ||
+		input.Grants[0] != (Grant{Resource: resource, Action: action}) {
+		return clientJSONResponse(http.StatusForbidden, map[string]string{"error": "forbidden"}), nil
+	}
+	return clientJSONResponse(http.StatusOK, exchangeClientResponse{
+		AccessToken: "service-token", TokenType: "Bearer", ExpiresAtMillis: input.IssuedAtMillis + 60_000,
+		TenantID: input.TenantID, ApplicationKey: input.ApplicationKey, Audience: input.Audience,
+		AuthorizationRevision: "revision-a", Grants: input.Grants, Assurance: WorkloadKeyAssurance,
+	}), nil
+}

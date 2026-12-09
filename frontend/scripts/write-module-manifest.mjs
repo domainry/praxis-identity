@@ -1,0 +1,66 @@
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const output = resolve(root, "../internal/httpapi/frontendmodule/assets");
+const entry = "praxis-identity-module.v0.1.0.js";
+const moduleBasePath = "/praxis/modules/praxis-identity/0.1.0";
+const bytes = await readFile(resolve(output, entry));
+const source = bytes.toString("utf8");
+for (const forbidden of [
+  "process.env.NODE_ENV",
+  "sourceMappingURL=",
+  "BEGIN PRIVATE KEY",
+  "Authorization: Bearer",
+  "@layer base{",
+  ":root,:host{",
+  "*,:after,:before,::backdrop",
+  "button,input,select,optgroup,textarea",
+  ".visible{",
+  ".fixed{",
+  ".container{",
+  ".table{",
+]) {
+  if (source.includes(forbidden)) throw new Error(`frontend asset contains forbidden browser artifact: ${forbidden}`);
+}
+const digest = createHash("sha256").update(bytes).digest("hex");
+const integrity = `sha256-${createHash("sha256").update(bytes).digest("base64")}`;
+
+const descriptor = {
+  schema: "praxis-console-source-module-v1",
+  module_key: "praxis-identity",
+  owner_service: "praxis-identity",
+  version: "0.1.0",
+  shell_contract_version: "praxis-console-shell-v1",
+  frontend_entry: `${moduleBasePath}/${entry}`,
+  content_digest_sha256: digest,
+  integrity,
+  routes: [{
+    path: "/identity/workload-keys",
+    export: "mountPraxisIdentityModule",
+    required_capabilities: ["praxis_service_workload_key.read"]
+  }],
+  navigation: [{
+    group: "identity",
+    key: "workload-keys",
+    route: "/identity/workload-keys",
+    icon: "key-round",
+    labels: {
+      "en-US": "Workload keys",
+      "zh-CN": "工作负载密钥",
+      "ja-JP": "ワークロードキー"
+    },
+    required_capabilities: ["praxis_service_workload_key.read"]
+  }],
+  api_bindings: [{
+    audience: "praxis-identity",
+    path_prefixes: ["/praxis/management/"],
+    methods: ["GET", "POST"]
+  }],
+  locales: ["en-US", "zh-CN", "ja-JP"],
+  minimum_console_version: "0.1.0"
+};
+
+await writeFile(resolve(output, "module.json"), `${JSON.stringify(descriptor, null, 2)}\n`, { mode: 0o644 });
