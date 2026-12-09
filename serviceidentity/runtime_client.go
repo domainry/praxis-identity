@@ -179,7 +179,8 @@ func (client *Client) IssueRuntimeBootstrap(ctx context.Context, input RuntimeBo
 		return RuntimeBootstrapCredential{}, ErrRuntimeIdentity
 	}
 	return RuntimeBootstrapCredential{
-		IdentityEndpoint: client.endpoint.String(), BootstrapID: response.BootstrapID, BootstrapSecret: response.BootstrapSecret,
+		IdentityEndpoint: client.endpoint.String() + "/praxis/public/runtime-principals/exchange",
+		BootstrapID:      response.BootstrapID, BootstrapSecret: response.BootstrapSecret,
 		Audience: input.Audience, ExecutionProfile: input.ExecutionProfile, ExpiresAt: response.ExpiresAt,
 	}, nil
 }

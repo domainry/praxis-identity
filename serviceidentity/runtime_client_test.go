@@ -71,7 +71,8 @@ func TestRuntimeIdentityClientUsesExactGrantAndRedactsCredentials(t *testing.T) 
 		NodeID: "node-a", ImageDigest: "sha256:" + strings.Repeat("a", 64), FencingToken: "fencing-token-0001",
 		Audience: "praxis-runtime", Capabilities: []string{"code.runtime.execute"}, TTL: time.Minute,
 	})
-	if err != nil || credential.BootstrapID != "bootstrap-a" || credential.BootstrapSecret != "bootstrap-secret" {
+	if err != nil || credential.BootstrapID != "bootstrap-a" || credential.BootstrapSecret != "bootstrap-secret" ||
+		credential.IdentityEndpoint != "http://127.0.0.1:31941/praxis/public/runtime-principals/exchange" {
 		t.Fatalf("credential=%v err=%v", credential, err)
 	}
 	if formatted := fmt.Sprintf("%v %#v", credential, credential); strings.Contains(formatted, "bootstrap-secret") {
