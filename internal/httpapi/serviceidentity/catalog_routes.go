@@ -38,6 +38,7 @@ type PermissionCatalogRoutes struct {
 	persistence permissionCatalogPersistence
 	verifier    permissionCatalogTokenVerifier
 	issuer      string
+	tenantID    string
 	now         func() time.Time
 	slots       chan struct{}
 	mux         *http.ServeMux
@@ -47,14 +48,16 @@ func NewPermissionCatalogRoutes(
 	persistence identitysdk.PermissionRegistry,
 	verifier permissionCatalogTokenVerifier,
 	issuer string,
+	tenantID string,
 ) (http.Handler, error) {
 	issuer = strings.TrimRight(strings.TrimSpace(issuer), "/")
+	tenantID = strings.TrimSpace(tenantID)
 	catalog, ok := persistence.(permissionCatalogPersistence)
-	if !ok || catalog == nil || verifier == nil || issuer == "" {
+	if !ok || catalog == nil || verifier == nil || issuer == "" || tenantID == "" {
 		return nil, errors.New("permission catalog routes configuration is invalid")
 	}
 	routes := &PermissionCatalogRoutes{
-		persistence: catalog, verifier: verifier, issuer: issuer,
+		persistence: catalog, verifier: verifier, issuer: issuer, tenantID: tenantID,
 		now: func() time.Time { return time.Now().UTC() }, slots: make(chan struct{}, 16), mux: http.NewServeMux(),
 	}
 	routes.mux.HandleFunc("POST "+permissionCatalogBasePath+"/source-snapshot", routes.sourceSnapshot)
@@ -157,7 +160,8 @@ func (routes *PermissionCatalogRoutes) authenticate(
 	principal, err := routes.verifier.VerifyServicePrincipal(
 		token, routes.issuer, permissionCatalogAudience, grant, routes.now(),
 	)
-	if err != nil || principal.Subject != "service:"+principal.ApplicationKey || len(principal.Grants) != 1 ||
+	if err != nil || principal.TenantID != routes.tenantID ||
+		principal.Subject != "service:"+principal.ApplicationKey || len(principal.Grants) != 1 ||
 		principal.Grants[0].Normalize() != grant || principal.Assurance != domain.WorkloadKeyAssurance {
 		response.Header().Set("WWW-Authenticate", "Bearer")
 		writeError(response, http.StatusUnauthorized, "service_principal_invalid")

@@ -39,7 +39,8 @@ func (stub *permissionCatalogPersistenceStub) Reconcile(
 }
 
 type permissionCatalogVerifierStub struct {
-	grant domain.Grant
+	grant    domain.Grant
+	tenantID string
 }
 
 func (stub *permissionCatalogVerifierStub) VerifyServicePrincipal(
@@ -50,8 +51,12 @@ func (stub *permissionCatalogVerifierStub) VerifyServicePrincipal(
 	_ time.Time,
 ) (domain.PrincipalClaims, error) {
 	stub.grant = grant
+	tenantID := stub.tenantID
+	if tenantID == "" {
+		tenantID = "tenant-a"
+	}
 	return domain.PrincipalClaims{
-		Subject: "service:praxis-secret", ApplicationKey: "praxis-secret", TenantID: "tenant-a",
+		Subject: "service:praxis-secret", ApplicationKey: "praxis-secret", TenantID: tenantID,
 		Grants: []domain.Grant{grant}, Assurance: domain.WorkloadKeyAssurance,
 	}, nil
 }
@@ -59,7 +64,7 @@ func (stub *permissionCatalogVerifierStub) VerifyServicePrincipal(
 func TestPermissionCatalogRoutesBindSourceOwnerToServicePrincipal(t *testing.T) {
 	persistence := &permissionCatalogPersistenceStub{}
 	verifier := &permissionCatalogVerifierStub{}
-	routes, err := NewPermissionCatalogRoutes(persistence, verifier, "https://identity.example.test/runtime")
+	routes, err := NewPermissionCatalogRoutes(persistence, verifier, "https://identity.example.test/runtime", "tenant-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +93,7 @@ func TestPermissionCatalogRoutesBindSourceOwnerToServicePrincipal(t *testing.T) 
 func TestPermissionCatalogRoutesReconcileExactSnapshotAndRejectSelfReportedTenant(t *testing.T) {
 	persistence := &permissionCatalogPersistenceStub{}
 	verifier := &permissionCatalogVerifierStub{}
-	routes, err := NewPermissionCatalogRoutes(persistence, verifier, "https://identity.example.test/runtime")
+	routes, err := NewPermissionCatalogRoutes(persistence, verifier, "https://identity.example.test/runtime", "tenant-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,5 +123,28 @@ func TestPermissionCatalogRoutesReconcileExactSnapshotAndRejectSelfReportedTenan
 	routes.ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("self-reported tenant status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestPermissionCatalogRoutesRejectWorkloadFromAnotherTenant(t *testing.T) {
+	persistence := &permissionCatalogPersistenceStub{}
+	verifier := &permissionCatalogVerifierStub{tenantID: "tenant-b"}
+	routes, err := NewPermissionCatalogRoutes(
+		persistence, verifier, "https://identity.example.test/runtime", "tenant-a",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		permissionCatalogBasePath+"/source-snapshot",
+		bytes.NewBufferString(`{"source_owner":"service:praxis-secret"}`),
+	)
+	request.Header.Set("Authorization", "Bearer signed-service-token")
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	routes.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized || persistence.snapshotRequest.SourceOwner != "" {
+		t.Fatalf("cross-tenant status=%d request=%+v body=%s", response.Code, persistence.snapshotRequest, response.Body.String())
 	}
 }

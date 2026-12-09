@@ -201,7 +201,7 @@ func Run(ctx context.Context, config Config) error {
 		return err
 	}
 	permissionCatalogRoutes, err := servicehttp.NewPermissionCatalogRoutes(
-		binding.Permissions(), serviceSigner, config.RuntimeIssuer,
+		binding.Permissions(), serviceSigner, config.RuntimeIssuer, string(config.IdentityTenant),
 	)
 	if err != nil {
 		return err
