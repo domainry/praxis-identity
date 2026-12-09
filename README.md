@@ -118,17 +118,33 @@ Initial service authorization therefore remains a reviewed deployment action;
 the browser management API can rotate a key but cannot create a new service
 policy or expand an existing one. Mutations require an exact Human Permission,
 online reauthorization, an idempotency key, an operation reason, and explicit
-confirmation. The idempotency receipt is committed in the same database
-transaction as the mutation and binds Tenant, actor, operation, target, and a
-canonical request digest; only a domain-separated SHA-256 digest of the
-caller key is stored. Same-key request changes conflict instead of executing.
+confirmation. Reason and confirmation are fields in the strict JSON command,
+not ambient custom headers: the shared management contract declares Reason as
+`PlainText`, Confirmation as a closed `Enum`, identifiers as `OpaqueID`, and
+the Ed25519 public-key encoding as `Code`. The idempotency receipt is committed
+in the same database transaction as the mutation and binds Tenant, actor,
+operation, target, and a canonical request digest; only a domain-separated
+SHA-256 digest of the caller key is stored. Same-key request changes conflict
+instead of executing.
 
 Management CORS is restricted to exact configured origins from
 `PRAXIS_IDENTITY_MANAGEMENT_ORIGINS` plus the configured issuer origin. The
-API is Bearer-only, emits no credentialed CORS, rejects folded Authorization,
-unknown preflight paths, unknown JSON fields, duplicate JSON names, and markup
-in stored operation reasons. Tenant scope always comes from the verified Human
+three Praxis-owned Workload Key routes are fail-closed registrations executed
+by the published `github.com/domainry/praxis-protocol/go/v9 v9.3.0`
+`managementhttp` package. The API is Bearer-only, emits no credentialed CORS,
+rejects folded Authorization, ambient Cookie, unknown preflight paths, unknown
+or duplicate JSON fields, trailing JSON, undeclared strings, and markup in
+stored operation reasons. Tenant scope always comes from the verified Human
 Principal, never a request body, query parameter, or browser-selected header.
+After Human authentication, every route consumes a database-time fixed-window
+bucket keyed by `tenant + user + endpoint policy`; limiter storage failure fails
+closed. Transport and content rejections are written to a separate low-sensitive
+security-event table containing only a random event ID, optional Principal facts,
+Policy, Method, stable reason, Origin digest, and time. It never stores the token,
+Cookie, body, public key, operation reason, or idempotency key.
+Service Principal exchange, Runtime Principal, JWKS, browser authentication,
+Remote SDK and SCIM remain separate protocol data planes and do not enter the
+browser management content/XSS policy.
 
 Praxis Identity owns the Workload Key management frontend source and publishes
 its approved ES module from the same process and port:

@@ -26,6 +26,8 @@ const (
 	nonceTable               = "praxis_service_identity_exchange_nonces"
 	auditTable               = "praxis_service_identity_audit_events"
 	managementOperationTable = "praxis_service_identity_management_operations"
+	managementSecurityTable  = "praxis_service_identity_management_security_events"
+	managementRateLimitTable = "praxis_service_identity_management_rate_limit_buckets"
 )
 
 type MigrationRegistrar interface {
@@ -108,8 +110,28 @@ func (binding *SQLStore) baselineStatements() ([]string, error) {
 			schema.Column("operation_reason", schema.Text()).NotNull(),
 			schema.Column("occurred_at_ms", schema.BigInt()).NotNull(),
 		).PrimaryKey("tenant_id", "actor_id", "idempotency_hash"),
+		schema.NewTable(binding.renderer, managementSecurityTable).IfNotExists().Columns(
+			schema.Column("event_id", schema.TextKey(64)).NotNull(),
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(),
+			schema.Column("user_id", schema.TextKey(191)).NotNull(),
+			schema.Column("authorization_revision", schema.TextKey(255)).NotNull(),
+			schema.Column("endpoint_policy", schema.TextKey(160)).NotNull(),
+			schema.Column("method", schema.TextKey(16)).NotNull(),
+			schema.Column("reason", schema.TextKey(128)).NotNull(),
+			schema.Column("origin_digest", schema.TextKey(64)).NotNull(),
+			schema.Column("occurred_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("event_id"),
+		schema.NewTable(binding.renderer, managementRateLimitTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(),
+			schema.Column("user_id", schema.TextKey(191)).NotNull(),
+			schema.Column("endpoint_policy", schema.TextKey(160)).NotNull(),
+			schema.Column("window_started_at_ms", schema.BigInt()).NotNull(),
+			schema.Column("request_count", schema.BigInt()).NotNull(),
+			schema.Column("revision", schema.BigInt()).NotNull(),
+			schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "user_id", "endpoint_policy"),
 	}
-	statements := make([]string, 0, len(builders)+3)
+	statements := make([]string, 0, len(builders)+5)
 	for _, builder := range builders {
 		statement, arguments, err := builder.Build()
 		if err != nil {
@@ -124,6 +146,8 @@ func (binding *SQLStore) baselineStatements() ([]string, error) {
 		schema.NewIndex(binding.renderer, "idx_praxis_service_nonce_expiry", nonceTable).Columns("expires_at_ms"),
 		schema.NewIndex(binding.renderer, "idx_praxis_service_audit_owner", auditTable).Columns("tenant_id", "application_key", "event_id"),
 		schema.NewIndex(binding.renderer, "idx_praxis_service_management_operations_owner", managementOperationTable).Columns("tenant_id", "application_key", "key_id", "occurred_at_ms"),
+		schema.NewIndex(binding.renderer, "idx_praxis_service_management_security_owner", managementSecurityTable).Columns("tenant_id", "occurred_at_ms", "event_id"),
+		schema.NewIndex(binding.renderer, "idx_praxis_service_management_rate_limit_updated", managementRateLimitTable).Columns("updated_at_ms"),
 	} {
 		statement, arguments, err := binding.profile.ApplyCreateIndex(builder).Build()
 		if err != nil {
@@ -135,6 +159,27 @@ func (binding *SQLStore) baselineStatements() ([]string, error) {
 		statements = append(statements, statement)
 	}
 	return statements, nil
+}
+
+func (binding *SQLStore) RecordManagementSecurityEvent(ctx context.Context, event domain.ManagementSecurityEvent) error {
+	if binding == nil || event.Validate() != nil {
+		return domain.ErrInvalid
+	}
+	statement, arguments, err := query.NewInsertBuilder(binding.renderer, managementSecurityTable).
+		Columns(
+			"event_id", "tenant_id", "user_id", "authorization_revision", "endpoint_policy",
+			"method", "reason", "origin_digest", "occurred_at_ms",
+		).
+		Values(
+			event.EventID, event.TenantID, event.UserID, event.AuthorizationRevision, event.EndpointPolicy,
+			event.Method, event.Reason, event.OriginDigest, event.OccurredAt.UTC().UnixMilli(),
+		).
+		Build()
+	if err != nil {
+		return err
+	}
+	_, err = binding.database.ExecContext(ctx, statement, arguments...)
+	return err
 }
 
 func (binding *SQLStore) RegisterWorkloadKey(ctx context.Context, key domain.WorkloadKey, actorID, reason string, now time.Time) error {

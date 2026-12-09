@@ -82,13 +82,15 @@ export class WorkloadKeyClient {
       path: basePath,
       init: {
         method: "POST",
-        headers: mutationHeaders(input.idempotencyKey, input.reason, true),
+        headers: mutationHeaders(input.idempotencyKey),
         body: JSON.stringify({
           application_key: input.applicationKey,
           source_key_id: input.sourceKeyId,
           key_id: input.keyId,
           public_key: input.publicKey,
           ...(input.expiresAtMillis === undefined ? {} : { expires_at_ms: input.expiresAtMillis }),
+          reason: input.reason,
+          confirmation: "confirmed",
         }),
       },
     });
@@ -101,7 +103,8 @@ export class WorkloadKeyClient {
       path: `${basePath}/${encodeURIComponent(input.applicationKey)}/${encodeURIComponent(input.keyId)}/revoke`,
       init: {
         method: "POST",
-        headers: mutationHeaders(input.idempotencyKey, input.reason, false),
+        headers: mutationHeaders(input.idempotencyKey),
+        body: JSON.stringify({ reason: input.reason, confirmation: "confirmed" }),
       },
     });
     if (!response.ok) throw await failureFrom(response);
@@ -109,13 +112,11 @@ export class WorkloadKeyClient {
   }
 }
 
-function mutationHeaders(idempotencyKey: string, reason: string, json: boolean): HeadersInit {
+function mutationHeaders(idempotencyKey: string): HeadersInit {
   return {
     Accept: "application/json",
-    ...(json ? { "Content-Type": "application/json" } : {}),
+    "Content-Type": "application/json",
     "Idempotency-Key": idempotencyKey,
-    "X-Operation-Reason": reason,
-    "X-Operation-Confirmation": "confirmed",
   };
 }
 

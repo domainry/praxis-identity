@@ -58,6 +58,8 @@ describe("workload key response boundary", () => {
       source_key_id: "key-1",
       key_id: "key-2",
       public_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      reason: "Routine workload key rotation",
+      confirmation: "confirmed",
     });
     assert.equal("tenant_id" in body, false);
     assert.equal("subject_id" in body, false);

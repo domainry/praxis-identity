@@ -13,6 +13,7 @@ import (
 
 	identitysdk "github.com/domainry/domainry-identity-sdk"
 	identitybrowser "github.com/domainry/domainry-identity-sdk/browsergateway"
+	identityhttpmiddleware "github.com/domainry/domainry-identity-sdk/httpmiddleware"
 	"github.com/domainry/praxis-identity/internal/composition/databasehost"
 	browseridentity "github.com/domainry/praxis-identity/internal/httpapi/browseridentity"
 	frontendhttp "github.com/domainry/praxis-identity/internal/httpapi/frontendmodule"
@@ -234,7 +235,10 @@ func Run(ctx context.Context, config Config) error {
 	if err != nil {
 		return err
 	}
-	identityMiddleware, err := identityhttp.NewMiddleware(binding)
+	identityMiddleware, err := identityhttp.NewMiddleware(
+		binding,
+		identityhttpmiddleware.WithErrorWriter(servicehttp.ManagementIdentityErrorWriter(serviceStore, func() time.Time { return time.Now().UTC() })),
+	)
 	if err != nil {
 		return err
 	}

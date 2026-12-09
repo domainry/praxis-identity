@@ -14050,13 +14050,15 @@ class Ub {
       path: qs,
       init: {
         method: "POST",
-        headers: Em(o.idempotencyKey, o.reason, !0),
+        headers: Em(o.idempotencyKey),
         body: JSON.stringify({
           application_key: o.applicationKey,
           source_key_id: o.sourceKeyId,
           key_id: o.keyId,
           public_key: o.publicKey,
-          ...o.expiresAtMillis === void 0 ? {} : { expires_at_ms: o.expiresAtMillis }
+          ...o.expiresAtMillis === void 0 ? {} : { expires_at_ms: o.expiresAtMillis },
+          reason: o.reason,
+          confirmation: "confirmed"
         })
       }
     });
@@ -14068,20 +14070,19 @@ class Ub {
       path: `${qs}/${encodeURIComponent(o.applicationKey)}/${encodeURIComponent(o.keyId)}/revoke`,
       init: {
         method: "POST",
-        headers: Em(o.idempotencyKey, o.reason, !1)
+        headers: Em(o.idempotencyKey),
+        body: JSON.stringify({ reason: o.reason, confirmation: "confirmed" })
       }
     });
     if (!c.ok) throw await nh(c);
     if (c.status !== 204) throw new Lt(502, "invalid_response");
   }
 }
-function Em(a, o, c) {
+function Em(a) {
   return {
     Accept: "application/json",
-    ...c ? { "Content-Type": "application/json" } : {},
-    "Idempotency-Key": a,
-    "X-Operation-Reason": o,
-    "X-Operation-Confirmation": "confirmed"
+    "Content-Type": "application/json",
+    "Idempotency-Key": a
   };
 }
 async function _m(a) {

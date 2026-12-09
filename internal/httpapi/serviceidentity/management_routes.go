@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -15,19 +16,22 @@ import (
 	identityhttpmiddleware "github.com/domainry/domainry-identity-sdk/httpmiddleware"
 	domain "github.com/domainry/praxis-identity/internal/domain/serviceidentity"
 	handlers "github.com/domainry/praxis-identity/internal/handlers/serviceidentity"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
+	"github.com/domainry/praxis-protocol/go/v9/managementhttp"
 )
 
 type managementCapabilities interface {
 	handlers.CreateManagedWorkloadKeyCapabilities
 	handlers.ListWorkloadKeysCapabilities
 	handlers.RevokeWorkloadKeyCapabilities
+	handlers.ManagementSecurityAuditCapabilities
+	handlers.ManagementRateLimitCapabilities
 }
 
 type ManagementRoutes struct {
 	persistence managementCapabilities
 	now         func() time.Time
-	mux         *http.ServeMux
-	origins     map[string]struct{}
+	transport   http.Handler
 }
 
 func NewManagementRoutes(persistence managementCapabilities, middleware *identityhttpmiddleware.Middleware, allowedOrigins []string) (http.Handler, error) {
@@ -38,41 +42,61 @@ func NewManagementRoutes(persistence managementCapabilities, middleware *identit
 	if err != nil {
 		return nil, err
 	}
-	routes := &ManagementRoutes{persistence: persistence, now: func() time.Time { return time.Now().UTC() }, mux: http.NewServeMux(), origins: origins}
-	routes.mux.Handle("GET /praxis/management/service-workload-keys", managementGuard(middleware, ManagementPermissionRead, false, http.HandlerFunc(routes.list)))
-	routes.mux.Handle("POST /praxis/management/service-workload-keys", managementGuard(middleware, ManagementPermissionCreate, true, http.HandlerFunc(routes.create)))
-	routes.mux.Handle("POST /praxis/management/service-workload-keys/{applicationKey}/{keyID}/revoke", managementGuard(middleware, ManagementPermissionRevoke, true, http.HandlerFunc(routes.revoke)))
+	policies, err := buildManagementEndpointPolicies(origins)
+	if err != nil {
+		return nil, err
+	}
+	routes := &ManagementRoutes{persistence: persistence, now: func() time.Time { return time.Now().UTC() }}
+	securityPolicies := make([]protocol.ManagementEndpointSecurityPolicy, len(policies))
+	for index := range policies {
+		securityPolicies[index] = policies[index].ManagementEndpointSecurityPolicy
+	}
+	registry, err := managementhttp.New(managementhttp.Config{
+		Policies: securityPolicies, Reject: writeManagementTransportRejection,
+		Observe: routes.observeTransportRejection, Principal: managementPrincipalFacts,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, policy := range policies {
+		var endpoint http.Handler
+		switch policy.ID {
+		case managementPolicyList:
+			endpoint = http.HandlerFunc(routes.list)
+		case managementPolicyCreate:
+			endpoint = http.HandlerFunc(routes.create)
+		case managementPolicyRevoke:
+			endpoint = http.HandlerFunc(routes.revoke)
+		default:
+			return nil, errors.New("Service Identity management endpoint policy is unknown")
+		}
+		secured := managementGuard(middleware, policy, routes.requireManagementAccept(endpoint))
+		if err := registry.Handle(policy.ID, secured); err != nil {
+			return nil, err
+		}
+	}
+	routes.transport, err = registry.Handler()
+	if err != nil {
+		return nil, err
+	}
 	return routes, nil
 }
 
-func managementGuard(middleware *identityhttpmiddleware.Middleware, permission string, reauthorize bool, next http.Handler) http.Handler {
+func managementGuard(middleware *identityhttpmiddleware.Middleware, policy ManagementEndpointPolicy, next http.Handler) http.Handler {
 	handler := next
-	if reauthorize {
-		separator := strings.LastIndexByte(permission, '.')
+	if policy.Assurance.ReauthorizationRequired {
+		separator := strings.LastIndexByte(policy.Permission, '.')
 		handler = middleware.RequireReauthorization(identitysdk.AccessRequest{
-			ObjectKey: permission[:separator], Action: permission[separator+1:],
+			ObjectKey: policy.Permission[:separator], Action: policy.Permission[separator+1:],
 		}, nil, handler)
 	}
-	handler = middleware.RequirePermission(permission, handler)
+	handler = middleware.RequirePermission(policy.Permission, handler)
 	handler = middleware.RequirePasswordChanged(handler)
 	return middleware.Authenticate(handler)
 }
 
 func (routes *ManagementRoutes) ServeHTTP(response http.ResponseWriter, request *http.Request) {
-	setManagementSecurityHeaders(response.Header())
-	if !routes.allowOrigin(response, request) {
-		return
-	}
-	if request.Method == http.MethodOptions {
-		routes.preflight(response, request)
-		return
-	}
-	authorization := request.Header.Values("Authorization")
-	if len(authorization) != 1 || strings.Contains(authorization[0], ",") {
-		writeError(response, http.StatusUnauthorized, "auth.token_required")
-		return
-	}
-	routes.mux.ServeHTTP(response, request)
+	routes.transport.ServeHTTP(response, request)
 }
 
 type workloadKeyResponse struct {
@@ -97,6 +121,9 @@ func (routes *ManagementRoutes) list(response http.ResponseWriter, request *http
 	principal, ok := managementPrincipal(request)
 	if !ok {
 		writeError(response, http.StatusUnauthorized, "auth.token_invalid")
+		return
+	}
+	if !routes.allowManagementRequest(response, request, principal) {
 		return
 	}
 	limit, after, ok := managementListQuery(request.URL.Query())
@@ -134,6 +161,8 @@ type createWorkloadKeyRequest struct {
 	KeyID           string `json:"key_id"`
 	PublicKey       string `json:"public_key"`
 	ExpiresAtMillis *int64 `json:"expires_at_ms,omitempty"`
+	Reason          string `json:"reason"`
+	Confirmation    string `json:"confirmation"`
 }
 
 func (routes *ManagementRoutes) create(response http.ResponseWriter, request *http.Request) {
@@ -142,12 +171,11 @@ func (routes *ManagementRoutes) create(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusUnauthorized, "auth.token_invalid")
 		return
 	}
-	idempotencyKey, reason, ok := requireManagementMutationHeaders(response, request)
-	if !ok {
+	if !routes.allowManagementRequest(response, request, principal) {
 		return
 	}
 	var input createWorkloadKeyRequest
-	if !decodeJSON(response, request, &input) {
+	if !routes.decodeManagementInput(response, request, &input) {
 		return
 	}
 	publicKey, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(input.PublicKey))
@@ -164,7 +192,7 @@ func (routes *ManagementRoutes) create(response http.ResponseWriter, request *ht
 	}
 	stored, err := handlers.CreateManagedWorkloadKey(request.Context(), routes.persistence, handlers.CreateManagedWorkloadKeyInput{
 		Key: key, SourceKeyID: input.SourceKeyID, ActorID: "human:" + principal.UserID,
-		Reason: reason, IdempotencyKey: idempotencyKey, Now: routes.now(),
+		Reason: input.Reason, IdempotencyKey: request.Header.Get("Idempotency-Key"), Now: routes.now(),
 	})
 	if err != nil {
 		writeManagementDomainError(response, err)
@@ -178,23 +206,28 @@ func (routes *ManagementRoutes) create(response http.ResponseWriter, request *ht
 	writeJSON(response, http.StatusCreated, value)
 }
 
+type revokeWorkloadKeyRequest struct {
+	Reason       string `json:"reason"`
+	Confirmation string `json:"confirmation"`
+}
+
 func (routes *ManagementRoutes) revoke(response http.ResponseWriter, request *http.Request) {
 	principal, ok := managementPrincipal(request)
 	if !ok {
 		writeError(response, http.StatusUnauthorized, "auth.token_invalid")
 		return
 	}
-	idempotencyKey, reason, ok := requireManagementMutationHeaders(response, request)
-	if !ok {
+	if !routes.allowManagementRequest(response, request, principal) {
 		return
 	}
-	if request.ContentLength > 0 || len(request.TransferEncoding) != 0 {
-		writeError(response, http.StatusBadRequest, "request_body_not_allowed")
+	var input revokeWorkloadKeyRequest
+	if !routes.decodeManagementInput(response, request, &input) {
 		return
 	}
 	err := handlers.RevokeWorkloadKey(request.Context(), routes.persistence, handlers.RevokeWorkloadKeyInput{
 		TenantID: principal.TenantID, ApplicationKey: request.PathValue("applicationKey"), KeyID: request.PathValue("keyID"),
-		ActorID: "human:" + principal.UserID, Reason: reason, IdempotencyKey: idempotencyKey, Now: routes.now(),
+		ActorID: "human:" + principal.UserID, Reason: input.Reason,
+		IdempotencyKey: request.Header.Get("Idempotency-Key"), Now: routes.now(),
 	})
 	if err != nil {
 		writeManagementDomainError(response, err)
@@ -208,22 +241,45 @@ func managementPrincipal(request *http.Request) (identitysdk.Principal, bool) {
 	return principal, ok && principal.Known && strings.TrimSpace(principal.TenantID) != "" && strings.TrimSpace(principal.UserID) != ""
 }
 
-func requireManagementMutationHeaders(response http.ResponseWriter, request *http.Request) (string, string, bool) {
-	values := request.Header.Values("Idempotency-Key")
-	reasonValues := request.Header.Values("X-Operation-Reason")
-	confirmationValues := request.Header.Values("X-Operation-Confirmation")
-	if len(values) != 1 || len(reasonValues) != 1 || len(confirmationValues) != 1 || confirmationValues[0] != "confirmed" {
-		writeError(response, http.StatusBadRequest, "operations.confirmation_required")
-		return "", "", false
+func (routes *ManagementRoutes) allowManagementRequest(
+	response http.ResponseWriter,
+	request *http.Request,
+	principal identitysdk.Principal,
+) bool {
+	policy, ok := managementhttp.PolicyFromContext(request.Context())
+	if !ok {
+		routes.recordRequestRejection(request, "rate_limit_unavailable")
+		writeError(response, http.StatusServiceUnavailable, "rate_limit_unavailable")
+		return false
 	}
-	idempotencyKey := strings.TrimSpace(values[0])
-	reason := strings.TrimSpace(reasonValues[0])
-	if len(idempotencyKey) < 8 || len(idempotencyKey) > 128 || strings.ContainsAny(idempotencyKey, "\x00\r\n \t") ||
-		len(reason) < 3 || len(reason) > 512 || strings.ContainsAny(reason, "\x00\r\n") {
-		writeError(response, http.StatusBadRequest, "invalid_operation_headers")
-		return "", "", false
+	decision, err := routes.persistence.AllowManagementRequest(request.Context(), domain.ManagementRateLimitRequest{
+		TenantID: principal.TenantID, UserID: principal.UserID, EndpointPolicy: policy.ID,
+		Scope:           domain.ManagementRateLimitScopeTenantUserEndpoint,
+		MaximumRequests: int64(policy.RateLimit.MaximumRequests), WindowSeconds: int64(policy.RateLimit.WindowSeconds),
+	})
+	if err != nil || decision.Validate() != nil {
+		routes.recordRequestRejection(request, "rate_limit_unavailable")
+		writeError(response, http.StatusServiceUnavailable, "rate_limit_unavailable")
+		return false
 	}
-	return idempotencyKey, reason, true
+	if decision.Allowed {
+		return true
+	}
+	seconds := (decision.RetryAfter + time.Second - 1) / time.Second
+	response.Header().Set("Retry-After", strconv.FormatInt(int64(seconds), 10))
+	routes.recordRequestRejection(request, "rate_limited")
+	writeError(response, http.StatusTooManyRequests, "rate_limited")
+	return false
+}
+
+func (routes *ManagementRoutes) decodeManagementInput(response http.ResponseWriter, request *http.Request, target any) bool {
+	policy, ok := managementhttp.PolicyFromContext(request.Context())
+	if !ok || managementhttp.DecodeStrictJSON(request, policy, target) != nil {
+		routes.recordRequestRejection(request, "content_contract_invalid")
+		writeError(response, http.StatusBadRequest, "invalid_request")
+		return false
+	}
+	return true
 }
 
 func managementListQuery(values url.Values) (int, handlers.WorkloadKeyCursor, bool) {
@@ -289,18 +345,23 @@ func managementWorkloadKey(value domain.StoredWorkloadKey) (workloadKeyResponse,
 	return result, nil
 }
 
-func normalizeManagementOrigins(values []string) (map[string]struct{}, error) {
-	result := make(map[string]struct{}, len(values))
+func normalizeManagementOrigins(values []string) ([]string, error) {
+	unique := make(map[string]struct{}, len(values))
 	for _, value := range values {
 		origin, err := canonicalManagementOrigin(strings.TrimSpace(value))
 		if err != nil {
 			return nil, errors.New("Service Identity management Origin is invalid")
 		}
-		result[origin] = struct{}{}
+		unique[origin] = struct{}{}
 	}
-	if len(result) == 0 {
+	if len(unique) == 0 {
 		return nil, errors.New("Service Identity management requires at least one trusted Origin")
 	}
+	result := make([]string, 0, len(unique))
+	for origin := range unique {
+		result = append(result, origin)
+	}
+	sort.Strings(result)
 	return result, nil
 }
 
@@ -335,95 +396,6 @@ func localManagementHost(value string) bool {
 	}
 	address := net.ParseIP(value)
 	return address != nil && address.IsLoopback()
-}
-
-func (routes *ManagementRoutes) allowOrigin(response http.ResponseWriter, request *http.Request) bool {
-	origins := request.Header.Values("Origin")
-	if len(origins) == 0 {
-		return true
-	}
-	if len(origins) != 1 {
-		writeError(response, http.StatusForbidden, "origin_not_allowed")
-		return false
-	}
-	if origins[0] != strings.TrimSpace(origins[0]) || strings.Contains(origins[0], ",") {
-		writeError(response, http.StatusForbidden, "origin_not_allowed")
-		return false
-	}
-	origin, err := canonicalManagementOrigin(origins[0])
-	if err != nil {
-		writeError(response, http.StatusForbidden, "origin_not_allowed")
-		return false
-	}
-	if _, allowed := routes.origins[origin]; !allowed {
-		writeError(response, http.StatusForbidden, "origin_not_allowed")
-		return false
-	}
-	response.Header().Set("Access-Control-Allow-Origin", origins[0])
-	response.Header().Add("Vary", "Origin")
-	return true
-}
-
-func (routes *ManagementRoutes) preflight(response http.ResponseWriter, request *http.Request) {
-	methods := request.Header.Values("Access-Control-Request-Method")
-	if len(methods) != 1 {
-		writeError(response, http.StatusForbidden, "cors_preflight_rejected")
-		return
-	}
-	method := strings.TrimSpace(methods[0])
-	if method != http.MethodGet && method != http.MethodPost {
-		writeError(response, http.StatusForbidden, "cors_preflight_rejected")
-		return
-	}
-	probe := request.Clone(request.Context())
-	probe.Method = method
-	_, pattern := routes.mux.Handler(probe)
-	if pattern == "" {
-		writeError(response, http.StatusForbidden, "cors_preflight_rejected")
-		return
-	}
-	allowedHeaders := map[string]struct{}{
-		"authorization": {},
-	}
-	allowHeaderValue := "Authorization"
-	if method == http.MethodPost {
-		allowedHeaders["content-type"] = struct{}{}
-		allowedHeaders["idempotency-key"] = struct{}{}
-		allowedHeaders["x-operation-reason"] = struct{}{}
-		allowedHeaders["x-operation-confirmation"] = struct{}{}
-		allowHeaderValue = "Authorization, Content-Type, Idempotency-Key, X-Operation-Reason, X-Operation-Confirmation"
-	}
-	requestedValues := request.Header.Values("Access-Control-Request-Headers")
-	if len(requestedValues) > 1 {
-		writeError(response, http.StatusForbidden, "cors_preflight_rejected")
-		return
-	}
-	requested := []string{}
-	if len(requestedValues) == 1 {
-		requested = strings.Split(requestedValues[0], ",")
-	}
-	for _, header := range requested {
-		header = strings.ToLower(strings.TrimSpace(header))
-		if header == "" {
-			continue
-		}
-		if _, allowed := allowedHeaders[header]; !allowed {
-			writeError(response, http.StatusForbidden, "cors_preflight_rejected")
-			return
-		}
-	}
-	response.Header().Set("Access-Control-Allow-Methods", method)
-	response.Header().Set("Access-Control-Allow-Headers", allowHeaderValue)
-	response.Header().Set("Access-Control-Max-Age", "300")
-	response.WriteHeader(http.StatusNoContent)
-}
-
-func setManagementSecurityHeaders(header http.Header) {
-	header.Set("Cache-Control", "no-store")
-	header.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-	header.Set("X-Content-Type-Options", "nosniff")
-	header.Set("Referrer-Policy", "no-referrer")
-	header.Set("X-Frame-Options", "DENY")
 }
 
 func writeManagementDomainError(response http.ResponseWriter, err error) {

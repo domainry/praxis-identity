@@ -18,6 +18,7 @@ import (
 	identityhttpmiddleware "github.com/domainry/domainry-identity-sdk/httpmiddleware"
 	domain "github.com/domainry/praxis-identity/internal/domain/serviceidentity"
 	handlers "github.com/domainry/praxis-identity/internal/handlers/serviceidentity"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
 type managementAuthenticatorStub struct {
@@ -50,6 +51,37 @@ type managementPersistenceStub struct {
 	reasons    []string
 	listed     []domain.StoredWorkloadKey
 	revoked    []handlers.RevokeWorkloadKeyInput
+	security   []domain.ManagementSecurityEvent
+	rate       []domain.ManagementRateLimitRequest
+	rateResult domain.ManagementRateLimitDecision
+	rateError  error
+}
+
+func TestManagementEndpointPoliciesExecuteFormalSecurityContract(t *testing.T) {
+	policies, err := buildManagementEndpointPolicies([]string{"https://console.example.test"})
+	if err != nil || len(policies) != 3 {
+		t.Fatalf("policies=%d error=%v", len(policies), err)
+	}
+	for _, policy := range policies {
+		if policy.CredentialMode != protocol.ManagementCredentialBearerOnly ||
+			policy.CSRF != protocol.ManagementCSRFNotApplicableBearerOnly || policy.Permission == "" {
+			t.Fatalf("incomplete policy: %#v", policy)
+		}
+		if policy.Kind == protocol.ManagementEndpointWrite &&
+			(!policy.CORS.RequireOrigin || policy.Idempotency != protocol.ManagementIdempotencyRequired || !policy.Assurance.ReauthorizationRequired) {
+			t.Fatalf("incomplete mutation policy: %#v", policy)
+		}
+	}
+	create := policies[1]
+	foundReason, foundPublicKey, foundConfirmation := false, false, false
+	for _, field := range create.Body.Fields {
+		foundReason = foundReason || field.JSONPointer == "/reason" && field.Kind == protocol.ManagementContentPlainText && field.Required
+		foundPublicKey = foundPublicKey || field.JSONPointer == "/public_key" && field.Kind == protocol.ManagementContentCode && field.Required
+		foundConfirmation = foundConfirmation || field.JSONPointer == "/confirmation" && field.Kind == protocol.ManagementContentEnum && field.Required
+	}
+	if !foundReason || !foundPublicKey || !foundConfirmation {
+		t.Fatalf("create DTO content semantics are incomplete: %#v", create.Body.Fields)
+	}
 }
 
 func (stub *managementPersistenceStub) RegisterWorkloadKey(_ context.Context, key domain.WorkloadKey, _ string, reason string, _ time.Time) error {
@@ -90,6 +122,22 @@ func (stub *managementPersistenceStub) RevokeWorkloadKey(_ context.Context, inpu
 	return nil
 }
 
+func (stub *managementPersistenceStub) RecordManagementSecurityEvent(_ context.Context, event domain.ManagementSecurityEvent) error {
+	stub.security = append(stub.security, event)
+	return nil
+}
+
+func (stub *managementPersistenceStub) AllowManagementRequest(_ context.Context, request domain.ManagementRateLimitRequest) (domain.ManagementRateLimitDecision, error) {
+	stub.rate = append(stub.rate, request)
+	if stub.rateError != nil {
+		return domain.ManagementRateLimitDecision{}, stub.rateError
+	}
+	if stub.rateResult != (domain.ManagementRateLimitDecision{}) {
+		return stub.rateResult, nil
+	}
+	return domain.ManagementRateLimitDecision{Allowed: true}, nil
+}
+
 func TestManagementRoutesDeriveTenantAndNeverReturnPublicKey(t *testing.T) {
 	persistence := &managementPersistenceStub{}
 	handler, authorization := newManagementTestHandler(t, persistence, true, false)
@@ -100,13 +148,13 @@ func TestManagementRoutesDeriveTenantAndNeverReturnPublicKey(t *testing.T) {
 	encodedPublicKey := base64.RawURLEncoding.EncodeToString(publicKey)
 	body, err := json.Marshal(createWorkloadKeyRequest{
 		ApplicationKey: "praxis-control", SourceKeyID: "key-old", KeyID: "key-a", PublicKey: encodedPublicKey,
+		Reason: "rotate after security review", Confirmation: "confirmed",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := managementRequest(http.MethodPost, "/praxis/management/service-workload-keys", body)
 	request.Header.Set("Origin", "https://console.example.test")
-	request.Header.Set("X-Operation-Reason", "rotate after security review")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusCreated || response.Header().Get("Access-Control-Allow-Origin") != "https://console.example.test" ||
@@ -117,6 +165,10 @@ func TestManagementRoutesDeriveTenantAndNeverReturnPublicKey(t *testing.T) {
 		len(persistence.reasons) != 1 || persistence.reasons[0] != "rotate after security review" {
 		t.Fatalf("registered=%+v reasons=%v", persistence.registered, persistence.reasons)
 	}
+	if len(persistence.rate) != 1 || persistence.rate[0].TenantID != "tenant-a" || persistence.rate[0].UserID != "user-admin" ||
+		persistence.rate[0].EndpointPolicy != managementPolicyCreate || persistence.rate[0].MaximumRequests != 30 {
+		t.Fatalf("rate limit scope=%+v", persistence.rate)
+	}
 	if strings.Contains(response.Body.String(), encodedPublicKey) ||
 		strings.Contains(response.Body.String(), `"tenant_id"`) {
 		t.Fatalf("sensitive or unscoped field reflected: %s", response.Body.String())
@@ -126,15 +178,21 @@ func TestManagementRoutesDeriveTenantAndNeverReturnPublicKey(t *testing.T) {
 		t.Fatalf("reauthorization=%+v", authorization.requests)
 	}
 
-	malicious := []byte(`{"tenant_id":"tenant-b","application_key":"praxis-control","source_key_id":"key-old","key_id":"key-b","public_key":"` + encodedPublicKey + `","permissions":[]}`)
+	malicious := []byte(`{"tenant_id":"tenant-b","application_key":"praxis-control","source_key_id":"key-old","key_id":"key-b","public_key":"` + encodedPublicKey + `","permissions":[],"reason":"security review","confirmation":"confirmed"}`)
 	maliciousRequest := managementRequest(http.MethodPost, "/praxis/management/service-workload-keys", malicious)
 	maliciousResponse := httptest.NewRecorder()
 	handler.ServeHTTP(maliciousResponse, maliciousRequest)
 	if maliciousResponse.Code != http.StatusBadRequest || len(persistence.registered) != 1 {
 		t.Fatalf("tenant injection status=%d registered=%d body=%s", maliciousResponse.Code, len(persistence.registered), maliciousResponse.Body.String())
 	}
-	xssRequest := managementRequest(http.MethodPost, "/praxis/management/service-workload-keys", body)
-	xssRequest.Header.Set("X-Operation-Reason", "rotate <script>alert(1)</script>")
+	xssBody, err := json.Marshal(createWorkloadKeyRequest{
+		ApplicationKey: "praxis-control", SourceKeyID: "key-old", KeyID: "key-a", PublicKey: encodedPublicKey,
+		Reason: "rotate <script>alert(1)</script>", Confirmation: "confirmed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	xssRequest := managementRequest(http.MethodPost, "/praxis/management/service-workload-keys", xssBody)
 	xssResponse := httptest.NewRecorder()
 	handler.ServeHTTP(xssResponse, xssRequest)
 	if xssResponse.Code != http.StatusBadRequest || len(persistence.registered) != 1 {
@@ -150,17 +208,24 @@ func TestManagementRoutesEnforcePermissionOriginHeadersAndPasswordState(t *testi
 	body, _ := json.Marshal(createWorkloadKeyRequest{
 		ApplicationKey: "praxis-control", SourceKeyID: "key-old", KeyID: "key-a",
 		PublicKey: base64.RawURLEncoding.EncodeToString(publicKey),
+		Reason:    "security review", Confirmation: "confirmed",
+	})
+	missingConfirmationBody, _ := json.Marshal(createWorkloadKeyRequest{
+		ApplicationKey: "praxis-control", SourceKeyID: "key-old", KeyID: "key-a",
+		PublicKey: base64.RawURLEncoding.EncodeToString(publicKey), Reason: "security review",
 	})
 	tests := []struct {
 		name           string
 		allowed        bool
 		passwordChange bool
+		body           []byte
 		mutate         func(*http.Request)
 		status         int
 	}{
 		{name: "untrusted origin", allowed: true, mutate: func(request *http.Request) { request.Header.Set("Origin", "https://evil.example.test") }, status: http.StatusForbidden},
 		{name: "duplicate authorization", allowed: true, mutate: func(request *http.Request) { request.Header.Add("Authorization", "Bearer attacker") }, status: http.StatusUnauthorized},
-		{name: "missing confirmation", allowed: true, mutate: func(request *http.Request) { request.Header.Del("X-Operation-Confirmation") }, status: http.StatusBadRequest},
+		{name: "missing confirmation", allowed: true, body: missingConfirmationBody, status: http.StatusBadRequest},
+		{name: "ambient cookie", allowed: true, mutate: func(request *http.Request) { request.Header.Set("Cookie", "session=ambient") }, status: http.StatusUnauthorized},
 		{name: "permission denied", allowed: false, status: http.StatusForbidden},
 		{name: "password change required", allowed: true, passwordChange: true, status: http.StatusForbidden},
 	}
@@ -168,7 +233,11 @@ func TestManagementRoutesEnforcePermissionOriginHeadersAndPasswordState(t *testi
 		t.Run(test.name, func(t *testing.T) {
 			persistence := &managementPersistenceStub{}
 			handler, _ := newManagementTestHandler(t, persistence, test.allowed, test.passwordChange)
-			request := managementRequest(http.MethodPost, "/praxis/management/service-workload-keys", body)
+			requestBody := body
+			if test.body != nil {
+				requestBody = test.body
+			}
+			request := managementRequest(http.MethodPost, "/praxis/management/service-workload-keys", requestBody)
 			if test.mutate != nil {
 				test.mutate(request)
 			}
@@ -176,6 +245,9 @@ func TestManagementRoutesEnforcePermissionOriginHeadersAndPasswordState(t *testi
 			handler.ServeHTTP(response, request)
 			if response.Code != test.status || len(persistence.registered) != 0 {
 				t.Fatalf("status=%d registered=%d body=%s", response.Code, len(persistence.registered), response.Body.String())
+			}
+			if len(persistence.security) == 0 {
+				t.Fatalf("security rejection was not audited: status=%d body=%s", response.Code, response.Body.String())
 			}
 		})
 	}
@@ -197,8 +269,6 @@ func TestManagementRoutesListRevokeAndCORSPreflight(t *testing.T) {
 	list := managementRequest(http.MethodGet, "/praxis/management/service-workload-keys?limit=20", nil)
 	list.Header.Del("Content-Type")
 	list.Header.Del("Idempotency-Key")
-	list.Header.Del("X-Operation-Reason")
-	list.Header.Del("X-Operation-Confirmation")
 	listResponse := httptest.NewRecorder()
 	handler.ServeHTTP(listResponse, list)
 	if listResponse.Code != http.StatusOK || !strings.Contains(listResponse.Body.String(), "praxis-control") ||
@@ -206,9 +276,8 @@ func TestManagementRoutesListRevokeAndCORSPreflight(t *testing.T) {
 		t.Fatalf("list status=%d body=%s", listResponse.Code, listResponse.Body.String())
 	}
 
-	revoke := managementRequest(http.MethodPost, "/praxis/management/service-workload-keys/praxis-control/key-a/revoke", nil)
-	revoke.Header.Del("Content-Type")
-	revoke.Header.Set("X-Operation-Reason", "key rotation complete")
+	revokeBody, _ := json.Marshal(revokeWorkloadKeyRequest{Reason: "key rotation complete", Confirmation: "confirmed"})
+	revoke := managementRequest(http.MethodPost, "/praxis/management/service-workload-keys/praxis-control/key-a/revoke", revokeBody)
 	revokeResponse := httptest.NewRecorder()
 	handler.ServeHTTP(revokeResponse, revoke)
 	if revokeResponse.Code != http.StatusNoContent || len(persistence.revoked) != 1 || persistence.revoked[0].TenantID != "tenant-a" ||
@@ -263,7 +332,11 @@ func TestManagementOriginsAreCanonicalAndAuthorizationCannotBeFolded(t *testing.
 			DataPolicies:   []identitysdk.DataPolicy{{Resource: identitysdk.ResourceType(managementResourceKey), Action: "read", Effect: identitysdk.EffectAllow, DataScopes: []identitysdk.DataScope{identitysdk.DataScopeAll}}},
 		},
 	}
-	middleware, err := identityhttpmiddleware.New(managementAuthenticatorStub{principal: principal}, identityhttpmiddleware.WithAuthorization(authorization))
+	middleware, err := identityhttpmiddleware.New(
+		managementAuthenticatorStub{principal: principal},
+		identityhttpmiddleware.WithAuthorization(authorization),
+		identityhttpmiddleware.WithErrorWriter(ManagementIdentityErrorWriter(persistence, func() time.Time { return time.Now().UTC() })),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +381,11 @@ func newManagementTestHandler(t *testing.T, persistence *managementPersistenceSt
 		},
 	}
 	authorization := &managementAuthorizationStub{allowed: allowed}
-	middleware, err := identityhttpmiddleware.New(managementAuthenticatorStub{principal: principal}, identityhttpmiddleware.WithAuthorization(authorization))
+	middleware, err := identityhttpmiddleware.New(
+		managementAuthenticatorStub{principal: principal},
+		identityhttpmiddleware.WithAuthorization(authorization),
+		identityhttpmiddleware.WithErrorWriter(ManagementIdentityErrorWriter(persistence, func() time.Time { return time.Now().UTC() })),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,9 +399,9 @@ func newManagementTestHandler(t *testing.T, persistence *managementPersistenceSt
 func managementRequest(method, target string, body []byte) *http.Request {
 	request := httptest.NewRequest(method, target, bytes.NewReader(body))
 	request.Header.Set("Authorization", "Bearer human-token")
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Origin", "https://console.example.test")
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "operation-0001")
-	request.Header.Set("X-Operation-Reason", "security review")
-	request.Header.Set("X-Operation-Confirmation", "confirmed")
 	return request
 }

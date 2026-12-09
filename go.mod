@@ -9,6 +9,7 @@ require (
 	github.com/domainry/domainry-identity-sdk v0.1.58
 	github.com/domainry/domainry-metadata v0.1.45
 	github.com/domainry/domainry-orm v0.1.37
+	github.com/domainry/praxis-protocol/go/v9 v9.3.0
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/jackc/pgx/v5 v5.10.0
 	golang.org/x/sys v0.50.0

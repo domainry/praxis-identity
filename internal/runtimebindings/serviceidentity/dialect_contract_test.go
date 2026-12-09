@@ -42,7 +42,7 @@ func TestServiceIdentitySchemaRendersForEverySupportedDatabase(t *testing.T) {
 				t.Fatal(err)
 			}
 			joined := strings.Join(statements, "\n")
-			for _, required := range []string{test.tableQuote, test.autoIncrement, nonceTable, auditTable, managementOperationTable} {
+			for _, required := range []string{test.tableQuote, test.autoIncrement, nonceTable, auditTable, managementOperationTable, managementSecurityTable, managementRateLimitTable} {
 				if !strings.Contains(joined, required) {
 					t.Fatalf("%s schema missing %q: %s", test.name, required, joined)
 				}

@@ -52,7 +52,7 @@ func Mount(binding identitysdk.Binding, fallback http.Handler) (http.Handler, er
 	return mux, nil
 }
 
-func NewMiddleware(binding identitysdk.Binding) (*identityhttpmiddleware.Middleware, error) {
+func NewMiddleware(binding identitysdk.Binding, options ...identityhttpmiddleware.Option) (*identityhttpmiddleware.Middleware, error) {
 	if binding == nil {
 		return nil, errors.New("Identity binding is required")
 	}
@@ -60,11 +60,12 @@ func NewMiddleware(binding identitysdk.Binding) (*identityhttpmiddleware.Middlew
 	if err != nil {
 		return nil, fmt.Errorf("construct Identity principal resolver: %w", err)
 	}
-	middleware, err := identityhttpmiddleware.New(
-		resolver,
+	base := []identityhttpmiddleware.Option{
 		identityhttpmiddleware.WithAuthorization(binding.Authorization()),
 		identityhttpmiddleware.WithBindingCredential(binding),
-	)
+	}
+	base = append(base, options...)
+	middleware, err := identityhttpmiddleware.New(resolver, base...)
 	if err != nil {
 		return nil, fmt.Errorf("construct Identity HTTP middleware: %w", err)
 	}
