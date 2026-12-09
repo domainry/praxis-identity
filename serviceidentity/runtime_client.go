@@ -72,6 +72,7 @@ type RuntimePrincipalIntrospection struct {
 	NodeID                string
 	ImageDigest           string
 	Audience              string
+	FencingRevision       string
 	AuthorizationRevision string
 	CapabilityGrants      []RuntimeCapabilityGrant
 	OrgID                 string
@@ -297,6 +298,7 @@ type runtimePrincipalIntrospectionResponse struct {
 	NodeID                string                   `json:"node_id,omitempty"`
 	ImageDigest           string                   `json:"image_digest,omitempty"`
 	Audience              string                   `json:"audience,omitempty"`
+	FencingRevision       string                   `json:"fencing_revision,omitempty"`
 	AuthorizationRevision string                   `json:"authorization_revision,omitempty"`
 	CapabilityGrants      []RuntimeCapabilityGrant `json:"capability_grants,omitempty"`
 	OrgID                 string                   `json:"org_id,omitempty"`
@@ -313,6 +315,7 @@ func (value runtimePrincipalIntrospectionResponse) toPublic() RuntimePrincipalIn
 		Active: value.Active, ExpiresAt: value.ExpiresAt.UTC(), TenantID: strings.TrimSpace(value.TenantID), UserID: strings.TrimSpace(value.UserID),
 		RuntimeID: strings.TrimSpace(value.RuntimeID), ExecutionProfile: strings.TrimSpace(value.ExecutionProfile), NodeID: strings.TrimSpace(value.NodeID),
 		ImageDigest: strings.TrimSpace(value.ImageDigest), Audience: strings.TrimSpace(value.Audience),
+		FencingRevision:       strings.TrimSpace(value.FencingRevision),
 		AuthorizationRevision: strings.TrimSpace(value.AuthorizationRevision), CapabilityGrants: value.CapabilityGrants,
 		OrgID: strings.TrimSpace(value.OrgID), OrgScopeIDs: value.OrgScopeIDs, SupportOrgID: strings.TrimSpace(value.SupportOrgID),
 		SupportOrgScopeIDs: value.SupportOrgScopeIDs, ReportingScopeUserIDs: value.ReportingScopeUserIDs,
@@ -356,7 +359,7 @@ func validRuntimeBootstrapRequest(value RuntimeBootstrapRequest) bool {
 func validRuntimePrincipalIntrospection(value RuntimePrincipalIntrospection) bool {
 	if !identifierPattern.MatchString(value.TenantID) || !identifierPattern.MatchString(value.UserID) || !identifierPattern.MatchString(value.RuntimeID) ||
 		!identifierPattern.MatchString(value.ExecutionProfile) || !identifierPattern.MatchString(value.NodeID) || !identifierPattern.MatchString(value.Audience) ||
-		!imageDigestPattern.MatchString(value.ImageDigest) || !authorizationValuePattern.MatchString(value.AuthorizationRevision) ||
+		!imageDigestPattern.MatchString(value.ImageDigest) || !authorizationValuePattern.MatchString(value.FencingRevision) || !authorizationValuePattern.MatchString(value.AuthorizationRevision) ||
 		!authorizationValuePattern.MatchString(value.Assurance) || value.PublicKeyThumbprint == "" || len(value.PublicKeyThumbprint) > 256 ||
 		len(value.CapabilityGrants) == 0 || len(value.CapabilityGrants) > 32 {
 		return false

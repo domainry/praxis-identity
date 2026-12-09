@@ -156,6 +156,7 @@ type introspectPrincipalResponse struct {
 	NodeID                string                   `json:"node_id,omitempty"`
 	ImageDigest           string                   `json:"image_digest,omitempty"`
 	Audience              string                   `json:"audience,omitempty"`
+	FencingRevision       string                   `json:"fencing_revision,omitempty"`
 	AuthorizationRevision string                   `json:"authorization_revision,omitempty"`
 	CapabilityGrants      []domain.CapabilityGrant `json:"capability_grants,omitempty"`
 	OrgID                 string                   `json:"org_id,omitempty"`
@@ -193,6 +194,7 @@ func (routes *Routes) introspectPrincipal(response http.ResponseWriter, request 
 		Active: true, ExpiresAt: claims.ExpiresAt, TenantID: claims.TenantID, UserID: claims.UserID,
 		RuntimeID: claims.RuntimeID, ExecutionProfile: claims.ExecutionProfile, NodeID: claims.NodeID, ImageDigest: claims.ImageDigest,
 		Audience:              claims.Audience,
+		FencingRevision:       claims.FencingRevision,
 		AuthorizationRevision: claims.Authorization.AuthorizationRevision,
 		CapabilityGrants:      claims.Authorization.Grants, OrgID: claims.Authorization.OrgID,
 		OrgScopeIDs: claims.Authorization.OrgScopeIDs, SupportOrgID: claims.Authorization.SupportOrgID,
@@ -305,6 +307,7 @@ type exchangeBootstrapResponse struct {
 	RuntimeID             string                   `json:"runtime_id"`
 	ExecutionProfile      string                   `json:"execution_profile"`
 	Audience              string                   `json:"audience"`
+	FencingRevision       string                   `json:"fencing_revision"`
 	AuthorizationRevision string                   `json:"authorization_revision"`
 	CapabilityGrants      []domain.CapabilityGrant `json:"capability_grants"`
 	OrgID                 string                   `json:"org_id,omitempty"`
@@ -358,6 +361,7 @@ func (routes *Routes) exchangeBootstrap(response http.ResponseWriter, request *h
 	writeJSON(response, http.StatusOK, exchangeBootstrapResponse{
 		AccessToken: token.AccessToken, TokenType: token.TokenType, ExpiresAt: token.ExpiresAt,
 		TenantID: token.TenantID, UserID: token.UserID, RuntimeID: token.RuntimeID, ExecutionProfile: token.ExecutionProfile, Audience: token.Audience,
+		FencingRevision:       token.FencingRevision,
 		AuthorizationRevision: token.Authorization.AuthorizationRevision,
 		CapabilityGrants:      token.Authorization.Grants, OrgID: token.Authorization.OrgID,
 		OrgScopeIDs: token.Authorization.OrgScopeIDs, SupportOrgID: token.Authorization.SupportOrgID,

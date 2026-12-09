@@ -119,6 +119,7 @@ type RuntimePrincipalToken struct {
 	RuntimeID           string
 	ExecutionProfile    string
 	Audience            string
+	FencingRevision     string
 	Authorization       domain.AuthorizationSnapshot
 	Assurance           string
 	PublicKeyThumbprint string
@@ -159,7 +160,7 @@ func ExchangeBootstrap(ctx context.Context, capabilities ExchangeBootstrapCapabi
 	return RuntimePrincipalToken{
 		AccessToken: token, TokenType: "DPoP", ExpiresAt: claims.ExpiresAt, TenantID: claims.TenantID,
 		UserID: claims.UserID, RuntimeID: claims.RuntimeID, ExecutionProfile: claims.ExecutionProfile, Audience: claims.Audience,
-		Authorization: claims.Authorization, Assurance: claims.Assurance, PublicKeyThumbprint: claims.PublicKeyThumbprint,
+		FencingRevision: claims.FencingRevision, Authorization: claims.Authorization, Assurance: claims.Assurance, PublicKeyThumbprint: claims.PublicKeyThumbprint,
 		Replayed: replayed,
 	}, nil
 }
