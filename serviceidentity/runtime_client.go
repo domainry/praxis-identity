@@ -169,11 +169,10 @@ func (client *Client) IssueRuntimeBootstrap(ctx context.Context, input RuntimeBo
 	if err := client.postRuntimeIdentityJSON(ctx, token, runtimeBootstrapPath, http.StatusCreated, request, &response); err != nil {
 		return RuntimeBootstrapCredential{}, err
 	}
-	response.BootstrapID = strings.TrimSpace(response.BootstrapID)
-	response.BootstrapSecret = strings.TrimSpace(response.BootstrapSecret)
 	response.ExpiresAt = response.ExpiresAt.UTC()
 	now := client.now().UTC()
-	if !identifierPattern.MatchString(response.BootstrapID) || response.BootstrapSecret == "" || len(response.BootstrapSecret) > maxTokenBytes ||
+	if response.BootstrapID != strings.TrimSpace(response.BootstrapID) || !identifierPattern.MatchString(response.BootstrapID) ||
+		response.BootstrapSecret != strings.TrimSpace(response.BootstrapSecret) || response.BootstrapSecret == "" || len(response.BootstrapSecret) > maxTokenBytes ||
 		strings.ContainsAny(response.BootstrapSecret, " \t\r\n") || !response.ExpiresAt.After(now) || response.ExpiresAt.After(now.Add(input.TTL+maxClockSkew)) {
 		return RuntimeBootstrapCredential{}, ErrRuntimeIdentity
 	}
@@ -185,10 +184,9 @@ func (client *Client) IssueRuntimeBootstrap(ctx context.Context, input RuntimeBo
 
 func (client *Client) IntrospectRuntimePrincipal(ctx context.Context, tenantID, accessToken, audience string) (RuntimePrincipalIntrospection, error) {
 	tenantID = strings.TrimSpace(tenantID)
-	accessToken = strings.TrimSpace(accessToken)
 	audience = strings.TrimSpace(audience)
 	if client == nil || ctx == nil || !identifierPattern.MatchString(tenantID) || !identifierPattern.MatchString(audience) ||
-		accessToken == "" || len(accessToken) > maxTokenBytes || strings.ContainsAny(accessToken, " \t\r\n") {
+		accessToken != strings.TrimSpace(accessToken) || accessToken == "" || len(accessToken) > maxTokenBytes || strings.ContainsAny(accessToken, " \t\r\n") {
 		return RuntimePrincipalIntrospection{}, ErrRuntimeIdentity
 	}
 	token, err := client.Token(ctx, tenantID, runtimeIdentityAudience, []Grant{{Resource: "runtime_identity_principal", Action: "introspect"}})
@@ -216,14 +214,13 @@ func (client *Client) IntrospectRuntimePrincipal(ctx context.Context, tenantID, 
 
 func (client *Client) IssueConnectionTicket(ctx context.Context, input ConnectionTicketRequest) (ConnectionTicket, error) {
 	input.TenantID = strings.TrimSpace(input.TenantID)
-	input.RuntimeAccessToken = strings.TrimSpace(input.RuntimeAccessToken)
 	input.RuntimeAudience = strings.TrimSpace(input.RuntimeAudience)
 	input.Audience = strings.TrimSpace(input.Audience)
 	input.RouteID = strings.TrimSpace(input.RouteID)
 	input.Purpose = strings.TrimSpace(input.Purpose)
 	if client == nil || ctx == nil || !identifierPattern.MatchString(input.TenantID) || !identifierPattern.MatchString(input.RuntimeAudience) ||
 		!identifierPattern.MatchString(input.Audience) || !identifierPattern.MatchString(input.RouteID) || !identifierPattern.MatchString(input.Purpose) ||
-		input.RuntimeAccessToken == "" || len(input.RuntimeAccessToken) > maxTokenBytes || strings.ContainsAny(input.RuntimeAccessToken, " \t\r\n") ||
+		input.RuntimeAccessToken != strings.TrimSpace(input.RuntimeAccessToken) || input.RuntimeAccessToken == "" || len(input.RuntimeAccessToken) > maxTokenBytes || strings.ContainsAny(input.RuntimeAccessToken, " \t\r\n") ||
 		input.TTL < time.Second || input.TTL > maximumConnectionTicketTTL || input.TTL%time.Second != 0 {
 		return ConnectionTicket{}, ErrRuntimeIdentity
 	}
