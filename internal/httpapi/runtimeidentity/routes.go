@@ -16,6 +16,7 @@ import (
 	serviceidentity "github.com/domainry/praxis-identity/internal/domain/serviceidentity"
 	handlers "github.com/domainry/praxis-identity/internal/handlers/runtimeidentity"
 	bindings "github.com/domainry/praxis-identity/internal/runtimebindings/runtimeidentity"
+	runtimeprincipal "github.com/domainry/praxis-identity/runtimeidentity"
 )
 
 const serviceAudience = "praxis-identity"
@@ -33,6 +34,19 @@ var connectionTicketPurposes = map[string]map[string]struct{}{
 	},
 }
 
+var audienceExchangeCapabilities = map[string]string{
+	"praxis-runtime":     handlers.RuntimeControlCapability,
+	"praxis-llm-gateway": "model.invoke",
+	"praxis-git-broker":  "git_repository.proxy",
+}
+
+type AudienceExchangeConfig struct {
+	PublicOrigin         string
+	Development          bool
+	DevelopmentHTTPHosts []string
+	TokenTTL             time.Duration
+}
+
 type Routes struct {
 	store            runtimeIdentityCapabilities
 	authorization    handlers.ResolveRuntimeAuthorizationCapabilities
@@ -40,9 +54,11 @@ type Routes struct {
 	verifier         servicePrincipalVerifier
 	issuer           string
 	tokenTTL         time.Duration
+	audienceTokenTTL time.Duration
 	now              func() time.Time
 	mux              *http.ServeMux
 	exchangeAttempts *attemptLimiter
+	audienceAttempts *attemptLimiter
 	exchangeSlots    chan struct{}
 }
 
@@ -55,16 +71,26 @@ type runtimeIdentityCapabilities interface {
 	handlers.ExchangeBootstrapCapabilities
 	handlers.PrincipalStatusCapabilities
 	handlers.RevokePrincipalCapabilities
+	runtimeprincipal.ReplayStore
 }
 
-func NewRoutes(store runtimeIdentityCapabilities, authorization handlers.ResolveRuntimeAuthorizationCapabilities, signer *bindings.Ed25519Signer, verifier servicePrincipalVerifier, issuer string, tokenTTL time.Duration) (http.Handler, error) {
-	if store == nil || authorization == nil || signer == nil || verifier == nil || strings.TrimSpace(issuer) == "" || tokenTTL <= 0 || tokenTTL > time.Hour {
+func NewRoutes(store runtimeIdentityCapabilities, authorization handlers.ResolveRuntimeAuthorizationCapabilities, signer *bindings.Ed25519Signer, verifier servicePrincipalVerifier, issuer string, tokenTTL time.Duration, audienceConfig AudienceExchangeConfig) (http.Handler, error) {
+	if store == nil || authorization == nil || signer == nil || verifier == nil || strings.TrimSpace(issuer) == "" || tokenTTL <= 0 || tokenTTL > time.Hour ||
+		audienceConfig.TokenTTL <= 0 || audienceConfig.TokenTTL > time.Hour {
 		return nil, errors.New("runtime identity routes configuration is invalid")
+	}
+	runtimeVerifier, err := runtimeprincipal.NewVerifierWithOptions(
+		strings.TrimRight(strings.TrimSpace(issuer), "/"), signer.VerificationKeys(), store,
+		runtimeprincipal.VerifierOptions{Development: audienceConfig.Development, DevelopmentHTTPHosts: audienceConfig.DevelopmentHTTPHosts},
+	)
+	if err != nil {
+		return nil, errors.New("runtime audience exchange verifier configuration is invalid")
 	}
 	routes := &Routes{
 		store: store, authorization: authorization, signer: signer, verifier: verifier, issuer: strings.TrimRight(strings.TrimSpace(issuer), "/"),
-		tokenTTL: tokenTTL, now: func() time.Time { return time.Now().UTC() }, mux: http.NewServeMux(),
-		exchangeAttempts: newAttemptLimiter(60, time.Minute, 4096), exchangeSlots: make(chan struct{}, 64),
+		tokenTTL: tokenTTL, audienceTokenTTL: audienceConfig.TokenTTL, now: func() time.Time { return time.Now().UTC() }, mux: http.NewServeMux(),
+		exchangeAttempts: newAttemptLimiter(60, time.Minute, 4096), audienceAttempts: newAttemptLimiter(30, time.Minute, 65_536),
+		exchangeSlots: make(chan struct{}, 64),
 	}
 	routes.mux.HandleFunc("GET /praxis/.well-known/jwks.json", routes.jwks)
 	routes.mux.HandleFunc("POST /praxis/internal/runtime-bootstraps", routes.authorizeService("runtime_identity_bootstrap", "create", routes.issueBootstrap))
@@ -72,6 +98,13 @@ func NewRoutes(store runtimeIdentityCapabilities, authorization handlers.Resolve
 	routes.mux.HandleFunc("POST /praxis/internal/runtime-principals/revoke", routes.authorizeService("runtime_identity_principal", "revoke", routes.revokePrincipal))
 	routes.mux.HandleFunc("POST /praxis/internal/connection-tickets", routes.authorizeService("connection_ticket", "create", routes.issueConnectionTicket))
 	routes.mux.HandleFunc("POST /praxis/public/runtime-principals/exchange", routes.exchangeBootstrap)
+	audienceExchange, err := runtimeVerifier.Require(runtimeprincipal.EndpointPolicy{
+		Audience: "praxis-runtime", Capability: handlers.RuntimeControlCapability, PublicOrigin: audienceConfig.PublicOrigin,
+	}, http.HandlerFunc(routes.exchangeAudience))
+	if err != nil {
+		return nil, errors.New("runtime audience exchange endpoint configuration is invalid")
+	}
+	routes.mux.Handle("POST /praxis/public/runtime-principals/exchange-audience", audienceExchange)
 	return routes, nil
 }
 
@@ -372,6 +405,88 @@ func (routes *Routes) exchangeBootstrap(response http.ResponseWriter, request *h
 		SupportOrgScopeIDs: token.Authorization.SupportOrgScopeIDs, ReportingScopeUserIDs: token.Authorization.ReportingScopeUserIDs,
 		Assurance: token.Assurance, PublicKeyThumbprint: token.PublicKeyThumbprint,
 	})
+}
+
+type exchangeAudienceRequest struct {
+	Audience string `json:"audience"`
+}
+
+func (routes *Routes) exchangeAudience(response http.ResponseWriter, request *http.Request) {
+	if request.URL.RawQuery != "" || request.Header.Get("Origin") != "" || request.Header.Get("Cookie") != "" ||
+		request.Header.Get("Forwarded") != "" || request.Header.Get("X-Forwarded-For") != "" {
+		writeError(response, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	principal, ok := runtimeprincipal.PrincipalFromContext(request.Context())
+	if !ok || principal.Audience != "praxis-runtime" || principal.Assurance != runtimeprincipal.RuntimeKeyAssurance {
+		writeError(response, http.StatusForbidden, "runtime_principal_invalid")
+		return
+	}
+	if !routes.audienceAttempts.Allow(principal.TenantID+"\x00"+principal.RuntimeID, routes.now()) {
+		response.Header().Set("Retry-After", "60")
+		writeError(response, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	select {
+	case routes.exchangeSlots <- struct{}{}:
+		defer func() { <-routes.exchangeSlots }()
+	default:
+		writeError(response, http.StatusServiceUnavailable, "exchange_busy")
+		return
+	}
+	var input exchangeAudienceRequest
+	if !decodeJSON(response, request, &input) {
+		return
+	}
+	input.Audience = strings.TrimSpace(input.Audience)
+	capability, allowed := audienceExchangeCapabilities[input.Audience]
+	if !allowed {
+		writeError(response, http.StatusBadRequest, "invalid_audience")
+		return
+	}
+	token, err := handlers.ExchangeAudience(request.Context(), routes.store, routes.authorization, routes.signer, handlers.ExchangeAudienceInput{
+		BaseClaims: runtimePrincipalClaims(principal), TargetAudience: input.Audience, TargetCapability: capability,
+		Issuer: routes.issuer, TTL: routes.audienceTokenTTL, Now: routes.now(),
+	})
+	if errors.Is(err, domain.ErrForbidden) || errors.Is(err, domain.ErrNotFound) {
+		writeError(response, http.StatusForbidden, "runtime_principal_invalid")
+		return
+	}
+	if err != nil {
+		writeDomainError(response, err)
+		return
+	}
+	writeJSON(response, http.StatusCreated, exchangeBootstrapResponse{
+		AccessToken: token.AccessToken, TokenType: token.TokenType, ExpiresAt: token.ExpiresAt,
+		TenantID: token.TenantID, UserID: token.UserID, RuntimeID: token.RuntimeID, ExecutionProfile: token.ExecutionProfile,
+		Audience: token.Audience, FencingRevision: token.FencingRevision,
+		AuthorizationRevision: token.Authorization.AuthorizationRevision, CapabilityGrants: token.Authorization.Grants,
+		OrgID: token.Authorization.OrgID, OrgScopeIDs: token.Authorization.OrgScopeIDs,
+		SupportOrgID: token.Authorization.SupportOrgID, SupportOrgScopeIDs: token.Authorization.SupportOrgScopeIDs,
+		ReportingScopeUserIDs: token.Authorization.ReportingScopeUserIDs,
+		Assurance:             token.Assurance, PublicKeyThumbprint: token.PublicKeyThumbprint,
+	})
+}
+
+func runtimePrincipalClaims(principal runtimeprincipal.Principal) domain.PrincipalClaims {
+	grants := make([]domain.CapabilityGrant, 0, len(principal.Authorization.Grants))
+	for _, grant := range principal.Authorization.Grants {
+		grants = append(grants, domain.CapabilityGrant{Capability: grant.Capability, DataScopes: append([]string(nil), grant.DataScopes...)})
+	}
+	return domain.PrincipalClaims{
+		Issuer: principal.Issuer, Subject: principal.Subject, Audience: principal.Audience, TokenID: principal.TokenID,
+		TenantID: principal.TenantID, UserID: principal.UserID, RuntimeID: principal.RuntimeID,
+		ExecutionProfile: principal.ExecutionProfile, NodeID: principal.NodeID, ImageDigest: principal.ImageDigest,
+		FencingRevision: principal.FencingRevision,
+		Authorization: domain.AuthorizationSnapshot{
+			AuthorizationRevision: principal.Authorization.AuthorizationRevision, OrgID: principal.Authorization.OrgID,
+			OrgScopeIDs: append([]string(nil), principal.Authorization.OrgScopeIDs...), SupportOrgID: principal.Authorization.SupportOrgID,
+			SupportOrgScopeIDs:    append([]string(nil), principal.Authorization.SupportOrgScopeIDs...),
+			ReportingScopeUserIDs: append([]string(nil), principal.Authorization.ReportingScopeUserIDs...), Grants: grants,
+		},
+		Assurance: principal.Assurance, PublicKeyThumbprint: principal.PublicKeyThumbprint,
+		IssuedAt: principal.IssuedAt, ExpiresAt: principal.ExpiresAt,
+	}
 }
 
 type attemptWindow struct {

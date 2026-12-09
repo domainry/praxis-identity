@@ -35,6 +35,9 @@ type Config struct {
 	PreviousRuntimePublicKeyFiles []string
 	RuntimeIssuer                 string
 	RuntimeTokenTTL               time.Duration
+	RuntimePublicOrigin           string
+	RuntimeDevelopmentHTTPHost    string
+	RuntimeAudienceTokenTTL       time.Duration
 	ServiceTokenTTL               time.Duration
 	ServiceWorkloadsFile          string
 	ManagementOrigins             []string
@@ -43,9 +46,14 @@ type Config struct {
 func ConfigFromEnvironment() (Config, error) {
 	host := environment("HTTP_BIND_HOST", "127.0.0.1")
 	port := environment("PORT", "8081")
+	applicationEnvironment := strings.ToLower(environment("APP_ENV", environment("GO_ENV", environment("NODE_ENV", "development"))))
 	tokenTTL, err := time.ParseDuration(environment("PRAXIS_RUNTIME_TOKEN_TTL", "15m"))
 	if err != nil || tokenTTL <= 0 || tokenTTL > time.Hour {
 		return Config{}, errors.New("PRAXIS_RUNTIME_TOKEN_TTL must be between zero and one hour")
+	}
+	audienceTokenTTL, err := time.ParseDuration(environment("PRAXIS_RUNTIME_AUDIENCE_TOKEN_TTL", "15m"))
+	if err != nil || audienceTokenTTL <= 0 || audienceTokenTTL > tokenTTL {
+		return Config{}, errors.New("PRAXIS_RUNTIME_AUDIENCE_TOKEN_TTL must not exceed the Runtime token TTL")
 	}
 	serviceTokenTTL, err := time.ParseDuration(environment("PRAXIS_SERVICE_TOKEN_TTL", "5m"))
 	if err != nil || serviceTokenTTL <= 0 || serviceTokenTTL > 5*time.Minute {
@@ -57,13 +65,22 @@ func ConfigFromEnvironment() (Config, error) {
 		(parsedIssuer.Scheme != "https" && !(parsedIssuer.Scheme == "http" && localHost(parsedIssuer.Hostname()))) {
 		return Config{}, errors.New("PRAXIS_IDENTITY_RUNTIME_ISSUER must be an HTTPS issuer or local HTTP issuer")
 	}
+	runtimePublicOrigin := strings.TrimRight(strings.TrimSpace(environment("PRAXIS_IDENTITY_RUNTIME_PUBLIC_ORIGIN", parsedIssuer.Scheme+"://"+parsedIssuer.Host)), "/")
+	parsedPublicOrigin, err := url.Parse(runtimePublicOrigin)
+	developmentHTTPHost := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(os.Getenv("PRAXIS_IDENTITY_RUNTIME_DEVELOPMENT_PUBLIC_HOST")), "."))
+	development := applicationEnvironment != "prod" && applicationEnvironment != "production"
+	if err != nil || parsedPublicOrigin.Host == "" || parsedPublicOrigin.User != nil || parsedPublicOrigin.Path != "" || parsedPublicOrigin.RawPath != "" ||
+		parsedPublicOrigin.RawQuery != "" || parsedPublicOrigin.Fragment != "" ||
+		(parsedPublicOrigin.Scheme != "https" && !(development && parsedPublicOrigin.Scheme == "http" &&
+			(localHost(parsedPublicOrigin.Hostname()) || strings.EqualFold(parsedPublicOrigin.Hostname(), developmentHTTPHost)))) {
+		return Config{}, errors.New("PRAXIS_IDENTITY_RUNTIME_PUBLIC_ORIGIN must be HTTPS or an explicit development HTTP origin")
+	}
 	managementOrigins := []string{parsedIssuer.Scheme + "://" + parsedIssuer.Host}
 	managementOrigins = append(managementOrigins, commaSeparatedValues(os.Getenv("PRAXIS_IDENTITY_MANAGEMENT_ORIGINS"))...)
 	database, err := databasehost.ConfigFromEnvironment()
 	if err != nil {
 		return Config{}, err
 	}
-	applicationEnvironment := strings.ToLower(environment("APP_ENV", environment("GO_ENV", environment("NODE_ENV", "development"))))
 	if (applicationEnvironment == "prod" || applicationEnvironment == "production") &&
 		(strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_BROWSER_APPLICATIONS")) == "" || !environmentValueOrFileConfigured("IDENTITY_GLOBAL_BROWSER_CREDENTIALS") || strings.TrimSpace(os.Getenv("IDENTITY_GLOBAL_CATALOG_SOURCE_OWNERS")) == "") {
 		return Config{}, errors.New("production Identity browser applications and credentials are required")
@@ -78,8 +95,9 @@ func ConfigFromEnvironment() (Config, error) {
 		IdentityTenant: identityTenant, InitialTenant: initialTenant,
 		SigningKeyFile:                strings.TrimSpace(os.Getenv("PRAXIS_RUNTIME_SIGNING_KEY_FILE")),
 		PreviousRuntimePublicKeyFiles: commaSeparatedPaths(os.Getenv("PRAXIS_RUNTIME_PREVIOUS_PUBLIC_KEY_FILES")), RuntimeIssuer: issuer,
-		RuntimeTokenTTL: tokenTTL,
-		ServiceTokenTTL: serviceTokenTTL, ServiceWorkloadsFile: strings.TrimSpace(os.Getenv("PRAXIS_SERVICE_WORKLOADS_FILE")),
+		RuntimeTokenTTL: tokenTTL, RuntimePublicOrigin: runtimePublicOrigin, RuntimeDevelopmentHTTPHost: developmentHTTPHost,
+		RuntimeAudienceTokenTTL: audienceTokenTTL,
+		ServiceTokenTTL:         serviceTokenTTL, ServiceWorkloadsFile: strings.TrimSpace(os.Getenv("PRAXIS_SERVICE_WORKLOADS_FILE")),
 		ManagementOrigins: managementOrigins,
 	}
 	if !config.IdentityTenant.Valid() {
@@ -198,7 +216,11 @@ func Run(ctx context.Context, config Config) error {
 	if err != nil {
 		return fmt.Errorf("open Service Identity signer: %w", err)
 	}
-	runtimeRoutes, err := runtimehttp.NewRoutes(store, authorization, signer, serviceSigner, config.RuntimeIssuer, config.RuntimeTokenTTL)
+	development := config.Environment != "prod" && config.Environment != "production"
+	runtimeRoutes, err := runtimehttp.NewRoutes(store, authorization, signer, serviceSigner, config.RuntimeIssuer, config.RuntimeTokenTTL, runtimehttp.AudienceExchangeConfig{
+		PublicOrigin: config.RuntimePublicOrigin, Development: development,
+		DevelopmentHTTPHosts: commaSeparatedValues(config.RuntimeDevelopmentHTTPHost), TokenTTL: config.RuntimeAudienceTokenTTL,
+	})
 	if err != nil {
 		return err
 	}

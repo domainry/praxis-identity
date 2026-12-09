@@ -64,6 +64,7 @@ type Principal struct {
 	ExecutionProfile    string
 	NodeID              string
 	ImageDigest         string
+	FencingRevision     string
 	Authorization       AuthorizationSnapshot
 	Assurance           string
 	PublicKeyThumbprint string
@@ -314,7 +315,7 @@ func (verifier *Verifier) verifyAccessToken(token, audience, requiredCapability 
 	return Principal{
 		Issuer: payload.Issuer, Subject: payload.Subject, Audience: payload.Audience, TokenID: payload.TokenID,
 		TenantID: payload.TenantID, UserID: payload.UserID, RuntimeID: payload.RuntimeID, ExecutionProfile: payload.ExecutionProfile,
-		NodeID: payload.NodeID, ImageDigest: payload.ImageDigest,
+		NodeID: payload.NodeID, ImageDigest: payload.ImageDigest, FencingRevision: payload.FencingRevision,
 		Authorization: authorization, Assurance: payload.Assurance, PublicKeyThumbprint: payload.Confirmation.Thumbprint,
 		IssuedAt: issuedAt, ExpiresAt: expiresAt,
 	}, nil

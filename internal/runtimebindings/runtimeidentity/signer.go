@@ -71,6 +71,17 @@ func NewEd25519Signer(privateKey ed25519.PrivateKey) (*Ed25519Signer, error) {
 	}, nil
 }
 
+func (signer *Ed25519Signer) VerificationKeys() map[string]ed25519.PublicKey {
+	if signer == nil {
+		return nil
+	}
+	keys := make(map[string]ed25519.PublicKey, len(signer.verificationKeys))
+	for keyID, publicKey := range signer.verificationKeys {
+		keys[keyID] = append(ed25519.PublicKey(nil), publicKey...)
+	}
+	return keys
+}
+
 func loadVerificationKey(path string) (ed25519.PublicKey, error) {
 	path = strings.TrimSpace(path)
 	encoded, err := securefile.Read(path, securefile.Policy{Label: "runtime verification key", Maximum: 256})

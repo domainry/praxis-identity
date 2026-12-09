@@ -19,12 +19,14 @@ import (
 	"github.com/domainry/domainry-orm/schema"
 	"github.com/domainry/domainry-orm/sqlhost"
 	domain "github.com/domainry/praxis-identity/internal/domain/runtimeidentity"
+	runtimeprincipal "github.com/domainry/praxis-identity/runtimeidentity"
 )
 
 const (
 	bootstrapTable = "praxis_runtime_identity_bootstraps"
 	principalTable = "praxis_runtime_identity_principals"
 	auditTable     = "praxis_runtime_identity_audit_events"
+	replayTable    = "praxis_runtime_identity_dpop_replays"
 	sha256Size     = 32
 )
 
@@ -115,6 +117,10 @@ func (binding *SQLStore) baselineStatements() ([]string, error) {
 			schema.Column("bootstrap_id", schema.TextKey(191)).NotNull(),
 			schema.Column("occurred_at_ms", schema.BigInt()).NotNull(),
 		).PrimaryKey("event_id"),
+		schema.NewTable(binding.renderer, replayTable).IfNotExists().Columns(
+			schema.Column("replay_key", schema.TextKey(191)).NotNull(),
+			schema.Column("expires_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("replay_key"),
 	}
 	statements := make([]string, 0, len(builders)+2)
 	for _, builder := range builders {
@@ -141,6 +147,52 @@ func (binding *SQLStore) baselineStatements() ([]string, error) {
 		statements = append(statements, statement)
 	}
 	return statements, nil
+}
+
+var _ runtimeprincipal.ReplayStore = (*SQLStore)(nil)
+
+func (binding *SQLStore) Consume(ctx context.Context, key string, now, expiresAt time.Time) (bool, error) {
+	now = now.UTC()
+	expiresAt = expiresAt.UTC()
+	if binding == nil || ctx == nil || key == "" || len(key) > 256 || !expiresAt.After(now) {
+		return false, errors.New("Runtime DPoP replay input is invalid")
+	}
+	replayDigest := sha256.Sum256([]byte(key))
+	key = hex.EncodeToString(replayDigest[:])
+	transaction, err := binding.profile.BeginWrite(ctx, binding.database)
+	if err != nil {
+		return false, err
+	}
+	defer transaction.Rollback(ctx)
+	cleanup, cleanupArguments, err := query.NewDeleteBuilder(binding.renderer, replayTable).
+		Where(query.LessThanOrEqual("expires_at_ms", millis(now))).Build()
+	if err != nil {
+		return false, err
+	}
+	if _, err := transaction.ExecContext(ctx, cleanup, cleanupArguments...); err != nil {
+		return false, err
+	}
+	insert, insertArguments, err := query.NewInsertBuilder(binding.renderer, replayTable).
+		Columns("replay_key", "expires_at_ms").Values(key, millis(expiresAt)).
+		OnConflictDoNothing("replay_key").Build()
+	if err != nil {
+		return false, err
+	}
+	result, err := transaction.ExecContext(ctx, insert, insertArguments...)
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if changed != 1 {
+		return false, nil
+	}
+	if err := transaction.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (binding *SQLStore) CreateBootstrap(ctx context.Context, value domain.Bootstrap) (domain.Bootstrap, error) {

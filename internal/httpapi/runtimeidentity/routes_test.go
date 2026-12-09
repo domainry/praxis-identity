@@ -309,7 +309,9 @@ func testRoutes(t *testing.T) (http.Handler, *verifierStub, *authorizationStub) 
 		AuthorizationRevision: "revision-a", OrgID: "org-a", OrgScopeIDs: []string{"org-a"},
 		Grants: []domain.CapabilityGrant{{Capability: "model.invoke", DataScopes: []string{"owner"}}},
 	}}
-	handler, err := NewRoutes(store, authorization, signer, verifier, "https://identity.example.com/runtime", 15*time.Minute)
+	handler, err := NewRoutes(store, authorization, signer, verifier, "https://identity.example.com/runtime", 15*time.Minute, AudienceExchangeConfig{
+		PublicOrigin: "https://identity.example.com", TokenTTL: 15 * time.Minute,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
