@@ -168,7 +168,7 @@ func TestBootstrapExchangeBindsRuntimeKeyAndHidesExistence(t *testing.T) {
 	}
 	ticketBody, err := json.Marshal(issueConnectionTicketRequest{
 		RuntimeAccessToken: token.AccessToken, RuntimeAudience: "praxis-gateway", Audience: "praxis-relay",
-		RouteID: "route-a", Purpose: "relay_client_proxy", ExpiresInSeconds: 60,
+		RouteID: "route-a", Purpose: "relay_client_proxy", ProofKeyThumbprint: base64.RawURLEncoding.EncodeToString(make([]byte, 32)), ExpiresInSeconds: 60,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -180,12 +180,12 @@ func TestBootstrapExchangeBindsRuntimeKeyAndHidesExistence(t *testing.T) {
 	var ticket issueConnectionTicketResponse
 	if json.Unmarshal(ticketResponse.Body.Bytes(), &ticket) != nil || ticket.AccessToken == "" || ticket.TenantID != "tenant-a" ||
 		ticket.UserID != "user-a" || ticket.RuntimeID != "runtime-a" || ticket.ExecutionProfile != "standard" || ticket.Audience != "praxis-relay" || ticket.RouteID != "route-a" ||
-		ticket.Purpose != "relay_client_proxy" || ticket.AuthorizationRevision != "revision-a" {
+		ticket.Purpose != "relay_client_proxy" || ticket.AuthorizationRevision != "revision-a" || !domain.ValidPublicKeyThumbprint(ticket.ProofKeyThumbprint) {
 		t.Fatalf("ticket=%+v", ticket)
 	}
 	invalidAudienceBody, _ := json.Marshal(issueConnectionTicketRequest{
 		RuntimeAccessToken: token.AccessToken, RuntimeAudience: "praxis-gateway", Audience: "untrusted-service",
-		RouteID: "route-a", Purpose: "relay_client_proxy", ExpiresInSeconds: 60,
+		RouteID: "route-a", Purpose: "relay_client_proxy", ProofKeyThumbprint: base64.RawURLEncoding.EncodeToString(make([]byte, 32)), ExpiresInSeconds: 60,
 	})
 	invalidAudience := performJSON(handler, http.MethodPost, "/praxis/internal/connection-tickets", invalidAudienceBody, "service-token")
 	if invalidAudience.Code != http.StatusBadRequest {
@@ -193,11 +193,19 @@ func TestBootstrapExchangeBindsRuntimeKeyAndHidesExistence(t *testing.T) {
 	}
 	invalidPurposeBody, _ := json.Marshal(issueConnectionTicketRequest{
 		RuntimeAccessToken: token.AccessToken, RuntimeAudience: "praxis-gateway", Audience: "praxis-relay",
-		RouteID: "route-a", Purpose: "control_runtime", ExpiresInSeconds: 60,
+		RouteID: "route-a", Purpose: "control_runtime", ProofKeyThumbprint: base64.RawURLEncoding.EncodeToString(make([]byte, 32)), ExpiresInSeconds: 60,
 	})
 	invalidPurpose := performJSON(handler, http.MethodPost, "/praxis/internal/connection-tickets", invalidPurposeBody, "service-token")
 	if invalidPurpose.Code != http.StatusBadRequest {
 		t.Fatalf("invalid ticket purpose status=%d body=%s", invalidPurpose.Code, invalidPurpose.Body.String())
+	}
+	missingProofBody, _ := json.Marshal(issueConnectionTicketRequest{
+		RuntimeAccessToken: token.AccessToken, RuntimeAudience: "praxis-gateway", Audience: "praxis-relay",
+		RouteID: "route-a", Purpose: "relay_client_proxy", ExpiresInSeconds: 60,
+	})
+	missingProof := performJSON(handler, http.MethodPost, "/praxis/internal/connection-tickets", missingProofBody, "service-token")
+	if missingProof.Code != http.StatusBadRequest {
+		t.Fatalf("missing proof thumbprint status=%d body=%s", missingProof.Code, missingProof.Body.String())
 	}
 	replayed := performJSON(handler, http.MethodPost, "/praxis/public/runtime-principals/exchange", body, "")
 	if replayed.Code != http.StatusOK || replayed.Header().Get("Idempotency-Replayed") != "true" || replayed.Body.String() != exchanged.Body.String() {

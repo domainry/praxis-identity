@@ -26,7 +26,7 @@ func TestConfigRequiresSafeIssuerAndBoundedTokenTTL(t *testing.T) {
 	}
 	if config.Address != "127.0.0.1:8081" || config.RuntimeTokenTTL != 15*time.Minute ||
 		config.ServiceTokenTTL != 5*time.Minute ||
-		config.Database.Driver != "sqlite" || config.Database.SQLitePath != "data/runtime.db" ||
+		config.Database.Driver != "sqlite" || config.Database.SQLitePath != "data/identity.db" ||
 		len(config.PreviousRuntimePublicKeyFiles) != 2 || config.PreviousRuntimePublicKeyFiles[1] != "/secure/runtime-old-b.pub" {
 		t.Fatalf("config=%+v", config)
 	}

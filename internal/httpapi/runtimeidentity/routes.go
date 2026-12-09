@@ -81,6 +81,7 @@ type issueConnectionTicketRequest struct {
 	Audience           string `json:"audience"`
 	RouteID            string `json:"route_id"`
 	Purpose            string `json:"purpose"`
+	ProofKeyThumbprint string `json:"proof_key_thumbprint"`
 	ExpiresInSeconds   int64  `json:"expires_in_seconds"`
 }
 
@@ -97,6 +98,7 @@ type issueConnectionTicketResponse struct {
 	RouteID               string    `json:"route_id"`
 	Purpose               string    `json:"purpose"`
 	AuthorizationRevision string    `json:"authorization_revision"`
+	ProofKeyThumbprint    string    `json:"proof_key_thumbprint"`
 }
 
 func (routes *Routes) issueConnectionTicket(response http.ResponseWriter, request *http.Request, principal serviceidentity.PrincipalClaims) {
@@ -122,7 +124,8 @@ func (routes *Routes) issueConnectionTicket(response http.ResponseWriter, reques
 			RuntimeAccessToken: input.RuntimeAccessToken, RuntimeAudience: input.RuntimeAudience,
 			TicketAudience: input.Audience, RouteID: input.RouteID, Purpose: input.Purpose, TenantID: principal.TenantID,
 			AuthorizedParty: principal.Subject, Issuer: routes.issuer,
-			TTL: time.Duration(input.ExpiresInSeconds) * time.Second, Now: routes.now(),
+			ProofKeyThumbprint: input.ProofKeyThumbprint,
+			TTL:                time.Duration(input.ExpiresInSeconds) * time.Second, Now: routes.now(),
 		},
 	)
 	if errors.Is(err, domain.ErrForbidden) || errors.Is(err, domain.ErrNotFound) {
@@ -138,6 +141,7 @@ func (routes *Routes) issueConnectionTicket(response http.ResponseWriter, reques
 		AccessToken: ticket.AccessToken, TokenType: ticket.TokenType, ExpiresAt: ticket.ExpiresAt,
 		TenantID: claims.TenantID, UserID: claims.UserID, RuntimeID: claims.RuntimeID, ExecutionProfile: claims.ExecutionProfile, NodeID: claims.NodeID,
 		Audience: claims.Audience, RouteID: claims.RouteID, Purpose: claims.Purpose, AuthorizationRevision: claims.AuthorizationRevision,
+		ProofKeyThumbprint: claims.ProofKeyThumbprint,
 	})
 }
 

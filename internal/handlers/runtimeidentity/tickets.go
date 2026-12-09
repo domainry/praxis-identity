@@ -20,6 +20,7 @@ type IssueConnectionTicketInput struct {
 	Purpose            string
 	TenantID           string
 	AuthorizedParty    string
+	ProofKeyThumbprint string
 	Issuer             string
 	TTL                time.Duration
 	Now                time.Time
@@ -47,10 +48,11 @@ func IssueConnectionTicket(
 	input.Purpose = strings.TrimSpace(input.Purpose)
 	input.TenantID = strings.TrimSpace(input.TenantID)
 	input.AuthorizedParty = strings.TrimSpace(input.AuthorizedParty)
+	input.ProofKeyThumbprint = strings.TrimSpace(input.ProofKeyThumbprint)
 	input.Issuer = strings.TrimRight(strings.TrimSpace(input.Issuer), "/")
 	input.Now = input.Now.UTC()
 	if issuer == nil || !domain.ValidIdentity(input.TicketAudience) || !domain.ValidIdentity(input.RouteID) || !domain.ValidIdentity(input.Purpose) ||
-		!domain.ValidIdentity(input.AuthorizedParty) || input.TTL <= 0 || input.TTL > domain.MaxConnectionTicketTTL {
+		!domain.ValidIdentity(input.AuthorizedParty) || !domain.ValidPublicKeyThumbprint(input.ProofKeyThumbprint) || input.TTL <= 0 || input.TTL > domain.MaxConnectionTicketTTL {
 		return ConnectionTicket{}, domain.ErrInvalid
 	}
 	introspection, err := IntrospectPrincipal(ctx, status, authorization, verifier, IntrospectPrincipalInput{
@@ -79,6 +81,7 @@ func IssueConnectionTicket(
 		NodeID: introspection.Claims.NodeID, RouteID: input.RouteID,
 		Purpose:               input.Purpose,
 		AuthorizationRevision: introspection.Claims.Authorization.AuthorizationRevision,
+		ProofKeyThumbprint:    input.ProofKeyThumbprint,
 		IssuedAt:              input.Now, ExpiresAt: expiresAt,
 	}
 	if claims.Validate(input.Now) != nil {

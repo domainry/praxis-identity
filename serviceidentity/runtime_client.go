@@ -112,6 +112,7 @@ type ConnectionTicketRequest struct {
 	Audience           string
 	RouteID            string
 	Purpose            string
+	ProofKeyThumbprint string
 	TTL                time.Duration
 }
 
@@ -127,6 +128,7 @@ type ConnectionTicket struct {
 	RouteID               string
 	Purpose               string
 	AuthorizationRevision string
+	ProofKeyThumbprint    string
 }
 
 func (value ConnectionTicket) String() string {
@@ -218,8 +220,10 @@ func (client *Client) IssueConnectionTicket(ctx context.Context, input Connectio
 	input.Audience = strings.TrimSpace(input.Audience)
 	input.RouteID = strings.TrimSpace(input.RouteID)
 	input.Purpose = strings.TrimSpace(input.Purpose)
+	input.ProofKeyThumbprint = strings.TrimSpace(input.ProofKeyThumbprint)
 	if client == nil || ctx == nil || !identifierPattern.MatchString(input.TenantID) || !identifierPattern.MatchString(input.RuntimeAudience) ||
 		!identifierPattern.MatchString(input.Audience) || !identifierPattern.MatchString(input.RouteID) || !identifierPattern.MatchString(input.Purpose) ||
+		!validPublicKeyThumbprint(input.ProofKeyThumbprint) ||
 		input.RuntimeAccessToken != strings.TrimSpace(input.RuntimeAccessToken) || input.RuntimeAccessToken == "" || len(input.RuntimeAccessToken) > maxTokenBytes || strings.ContainsAny(input.RuntimeAccessToken, " \t\r\n") ||
 		input.TTL < time.Second || input.TTL > maximumConnectionTicketTTL || input.TTL%time.Second != 0 {
 		return ConnectionTicket{}, ErrRuntimeIdentity
@@ -234,10 +238,12 @@ func (client *Client) IssueConnectionTicket(ctx context.Context, input Connectio
 		Audience           string `json:"audience"`
 		RouteID            string `json:"route_id"`
 		Purpose            string `json:"purpose"`
+		ProofKeyThumbprint string `json:"proof_key_thumbprint"`
 		ExpiresInSeconds   int64  `json:"expires_in_seconds"`
 	}{
 		RuntimeAccessToken: input.RuntimeAccessToken, RuntimeAudience: input.RuntimeAudience,
-		Audience: input.Audience, RouteID: input.RouteID, Purpose: input.Purpose, ExpiresInSeconds: int64(input.TTL / time.Second),
+		Audience: input.Audience, RouteID: input.RouteID, Purpose: input.Purpose,
+		ProofKeyThumbprint: input.ProofKeyThumbprint, ExpiresInSeconds: int64(input.TTL / time.Second),
 	}
 	var response struct {
 		AccessToken           string    `json:"access_token"`
@@ -252,6 +258,7 @@ func (client *Client) IssueConnectionTicket(ctx context.Context, input Connectio
 		RouteID               string    `json:"route_id"`
 		Purpose               string    `json:"purpose"`
 		AuthorizationRevision string    `json:"authorization_revision"`
+		ProofKeyThumbprint    string    `json:"proof_key_thumbprint"`
 	}
 	if err := client.postRuntimeIdentityJSON(ctx, token, connectionTicketPath, http.StatusCreated, request, &response); err != nil {
 		return ConnectionTicket{}, err
@@ -260,9 +267,10 @@ func (client *Client) IssueConnectionTicket(ctx context.Context, input Connectio
 		AccessToken: response.AccessToken, ExpiresAt: response.ExpiresAt.UTC(), TenantID: response.TenantID, UserID: response.UserID,
 		RuntimeID: response.RuntimeID, ExecutionProfile: response.ExecutionProfile, NodeID: response.NodeID, Audience: response.Audience,
 		RouteID: response.RouteID, Purpose: response.Purpose, AuthorizationRevision: response.AuthorizationRevision,
+		ProofKeyThumbprint: response.ProofKeyThumbprint,
 	}
 	if response.TokenType != "Bearer" || result.TenantID != input.TenantID || result.Audience != input.Audience || result.RouteID != input.RouteID ||
-		result.Purpose != input.Purpose || result.AccessToken == "" || len(result.AccessToken) > maxTokenBytes || strings.ContainsAny(result.AccessToken, " \t\r\n") ||
+		result.Purpose != input.Purpose || result.ProofKeyThumbprint != input.ProofKeyThumbprint || result.AccessToken == "" || len(result.AccessToken) > maxTokenBytes || strings.ContainsAny(result.AccessToken, " \t\r\n") ||
 		!result.ExpiresAt.After(client.now().UTC()) || !validConnectionTicket(result) {
 		return ConnectionTicket{}, ErrRuntimeIdentity
 	}
@@ -395,5 +403,10 @@ func validConnectionTicket(value ConnectionTicket) bool {
 		identifierPattern.MatchString(strings.TrimSpace(value.RuntimeID)) && identifierPattern.MatchString(strings.TrimSpace(value.ExecutionProfile)) &&
 		identifierPattern.MatchString(strings.TrimSpace(value.NodeID)) && identifierPattern.MatchString(strings.TrimSpace(value.Audience)) &&
 		identifierPattern.MatchString(strings.TrimSpace(value.RouteID)) && identifierPattern.MatchString(strings.TrimSpace(value.Purpose)) &&
-		authorizationValuePattern.MatchString(strings.TrimSpace(value.AuthorizationRevision))
+		authorizationValuePattern.MatchString(strings.TrimSpace(value.AuthorizationRevision)) && validPublicKeyThumbprint(value.ProofKeyThumbprint)
+}
+
+func validPublicKeyThumbprint(value string) bool {
+	decoded, err := base64.RawURLEncoding.DecodeString(value)
+	return err == nil && len(decoded) == sha256.Size && base64.RawURLEncoding.EncodeToString(decoded) == value
 }

@@ -183,12 +183,18 @@ func (signer *Ed25519Signer) IssueConnectionTicket(claims domain.ConnectionTicke
 		RouteID               string `json:"route_id"`
 		Purpose               string `json:"purpose"`
 		AuthorizationRevision string `json:"authorization_revision"`
+		Confirmation          struct {
+			Thumbprint string `json:"jkt"`
+		} `json:"cnf"`
 	}{
 		Issuer: claims.Issuer, Subject: claims.Subject, Audience: claims.Audience,
 		AuthorizedParty: claims.AuthorizedParty, ExpiresAt: claims.ExpiresAt.Unix(), IssuedAt: claims.IssuedAt.Unix(),
 		NotBefore: claims.IssuedAt.Unix(), TokenID: claims.TokenID, Principal: "connection_ticket",
 		TenantID: claims.TenantID, UserID: claims.UserID, RuntimeID: claims.RuntimeID, ExecutionProfile: claims.ExecutionProfile, NodeID: claims.NodeID,
 		RouteID: claims.RouteID, Purpose: claims.Purpose, AuthorizationRevision: claims.AuthorizationRevision,
+		Confirmation: struct {
+			Thumbprint string `json:"jkt"`
+		}{Thumbprint: claims.ProofKeyThumbprint},
 	})
 	if err != nil {
 		return "", err
@@ -249,6 +255,9 @@ func (signer *Ed25519Signer) VerifyConnectionTicket(token, issuer, audience stri
 		RouteID               string `json:"route_id"`
 		Purpose               string `json:"purpose"`
 		AuthorizationRevision string `json:"authorization_revision"`
+		Confirmation          struct {
+			Thumbprint string `json:"jkt"`
+		} `json:"cnf"`
 	}
 	if strictJSON(payloadJSON, &payload) != nil || payload.Principal != "connection_ticket" {
 		return domain.ConnectionTicketClaims{}, domain.ErrForbidden
@@ -258,7 +267,8 @@ func (signer *Ed25519Signer) VerifyConnectionTicket(token, issuer, audience stri
 		AuthorizedParty: payload.AuthorizedParty, TokenID: payload.TokenID,
 		TenantID: payload.TenantID, UserID: payload.UserID, RuntimeID: payload.RuntimeID, ExecutionProfile: payload.ExecutionProfile,
 		NodeID: payload.NodeID, RouteID: payload.RouteID, Purpose: payload.Purpose, AuthorizationRevision: payload.AuthorizationRevision,
-		IssuedAt: time.Unix(payload.IssuedAt, 0).UTC(), ExpiresAt: time.Unix(payload.ExpiresAt, 0).UTC(),
+		ProofKeyThumbprint: payload.Confirmation.Thumbprint,
+		IssuedAt:           time.Unix(payload.IssuedAt, 0).UTC(), ExpiresAt: time.Unix(payload.ExpiresAt, 0).UTC(),
 	}
 	notBefore := time.Unix(payload.NotBefore, 0).UTC()
 	if claims.Issuer != strings.TrimRight(strings.TrimSpace(issuer), "/") || claims.Audience != strings.TrimSpace(audience) ||

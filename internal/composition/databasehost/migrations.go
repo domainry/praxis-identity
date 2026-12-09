@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"regexp"
 	"strings"
 	"sync"
@@ -84,6 +85,11 @@ func (coordinator *MigrationCoordinator) ApplyOwnedMigration(
 	}
 	coordinator.mu.Lock()
 	defer coordinator.mu.Unlock()
+	release, err := coordinator.acquireDatabaseLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := coordinator.ensureLedger(ctx); err != nil {
 		return err
 	}
@@ -136,6 +142,49 @@ func (coordinator *MigrationCoordinator) ApplyOwnedMigration(
 		return fmt.Errorf("complete migration %s: ledger state changed", path)
 	}
 	return nil
+}
+
+func (coordinator *MigrationCoordinator) acquireDatabaseLock(ctx context.Context) (func(), error) {
+	switch coordinator.host.driver {
+	case "sqlite":
+		return func() {}, nil
+	case "postgres":
+		connection, err := coordinator.host.database.Conn(ctx)
+		if err != nil {
+			return nil, errors.New("acquire migration connection")
+		}
+		key := migrationLockKey("praxis-identity")
+		if _, err := connection.ExecContext(ctx, "SELECT pg_advisory_lock($1)", key); err != nil {
+			_ = connection.Close()
+			return nil, errors.New("acquire migration lock")
+		}
+		return func() {
+			_, _ = connection.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", key)
+			_ = connection.Close()
+		}, nil
+	case "mysql", "tidb":
+		connection, err := coordinator.host.database.Conn(ctx)
+		if err != nil {
+			return nil, errors.New("acquire migration connection")
+		}
+		var acquired sql.NullInt64
+		if err := connection.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", "praxis-identity:migrations", 30).Scan(&acquired); err != nil || !acquired.Valid || acquired.Int64 != 1 {
+			_ = connection.Close()
+			return nil, errors.New("acquire migration lock")
+		}
+		return func() {
+			_, _ = connection.ExecContext(context.Background(), "SELECT RELEASE_LOCK(?)", "praxis-identity:migrations")
+			_ = connection.Close()
+		}, nil
+	default:
+		return nil, errors.New("unsupported migration database driver")
+	}
+}
+
+func migrationLockKey(namespace string) int64 {
+	hash := fnv.New64a()
+	_, _ = hash.Write([]byte(namespace))
+	return int64(hash.Sum64() & uint64(^uint64(0)>>1))
 }
 
 func (coordinator *MigrationCoordinator) ensureLedger(ctx context.Context) error {

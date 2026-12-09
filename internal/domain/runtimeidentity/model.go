@@ -244,6 +244,7 @@ type ConnectionTicketClaims struct {
 	RouteID               string
 	Purpose               string
 	AuthorizationRevision string
+	ProofKeyThumbprint    string
 	IssuedAt              time.Time
 	ExpiresAt             time.Time
 }
@@ -254,12 +255,17 @@ func (value ConnectionTicketClaims) Validate(now time.Time) error {
 	if issuer == "" || value.Subject != "runtime:"+strings.TrimSpace(value.RuntimeID) ||
 		!ValidIdentity(value.Audience) || !ValidIdentity(value.AuthorizedParty) || !ValidIdentity(value.TokenID) ||
 		!ValidIdentity(value.TenantID) || !ValidIdentity(value.UserID) || !ValidIdentity(value.RuntimeID) || !ValidIdentity(value.ExecutionProfile) ||
-		!ValidIdentity(value.NodeID) || !ValidIdentity(value.RouteID) || !ValidIdentity(value.Purpose) || !ValidAuthorizationRevision(value.AuthorizationRevision) ||
+		!ValidIdentity(value.NodeID) || !ValidIdentity(value.RouteID) || !ValidIdentity(value.Purpose) || !ValidAuthorizationRevision(value.AuthorizationRevision) || !ValidPublicKeyThumbprint(value.ProofKeyThumbprint) ||
 		value.IssuedAt.IsZero() || !value.ExpiresAt.After(value.IssuedAt) || value.ExpiresAt.Sub(value.IssuedAt) > MaxConnectionTicketTTL ||
 		now.Before(value.IssuedAt.Add(-30*time.Second)) || !now.Before(value.ExpiresAt) {
 		return ErrInvalid
 	}
 	return nil
+}
+
+func ValidPublicKeyThumbprint(value string) bool {
+	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(value))
+	return err == nil && len(decoded) == sha256.Size && base64.RawURLEncoding.EncodeToString(decoded) == value
 }
 
 func ClaimsFromBootstrap(value Bootstrap, issuer string, ttl time.Duration) (PrincipalClaims, error) {

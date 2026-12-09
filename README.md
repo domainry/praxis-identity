@@ -30,8 +30,9 @@ The Praxis extension owns only:
 Runtime Principal responses use token type `DPoP`, not `Bearer`. A resource
 service must verify a fresh request proof against `cnf.jkt`; signature-only JWT
 validation is insufficient. The short-lived connection ticket is a separate,
-route-bound bearer artifact and does not replace the Runtime Principal on
-business data-plane requests.
+route-bound PoP artifact and does not replace the Runtime Principal on
+business data-plane requests; its `cnf.jkt` must match the Ed25519 DPoP proof
+presented to the exact consumer method and public URI.
 
 Go resource services will consume Runtime Principals through
 `github.com/domainry/praxis-identity/runtimeidentity`. The verifier implements
@@ -72,12 +73,15 @@ key.
 
 The composition root owns one database pool and lends the same handle to the
 embedded Domainry Identity module and the Praxis Runtime Identity binding.
-Supported drivers are `sqlite`, `postgres`, and `mysql` (including TiDB through
-the MySQL protocol). Local development uses one SQLite file:
+Supported drivers are `sqlite`, `postgres`, `mysql`, and explicit `tidb`.
+TiDB uses the MySQL wire protocol but has its own pessimistic,
+repeatable-read transaction profile and server identity check; it cannot be
+configured as MySQL or disable isolation checks. Local development uses one
+SQLite file:
 
 ```text
 DATABASE_DRIVER=sqlite
-APP_DB_PATH=data/runtime.db
+APP_DB_PATH=data/identity.db
 AUTH_DEFAULT_PASSWORD=Domainry!123
 AUTH_INITIAL_CREDENTIAL_ROTATION_REQUIRED=false
 PRAXIS_RUNTIME_SIGNING_KEY_FILE=/run/praxis-identity/runtime-current.key
@@ -192,7 +196,8 @@ planes do not emit CORS headers.
 The internal connection-ticket endpoint accepts an active Runtime Principal,
 not caller-supplied tenant or user facts. It issues a maximum two-minute
 Ed25519 ticket bound to tenant, user, runtime, node, route, authorized party,
-purpose, audience, and the current Authorization Revision. Relay Node Tunnel,
+purpose, audience, the current Authorization Revision, and the caller-supplied
+holder-key thumbprint selected by the authorized Control service. Relay Node Tunnel,
 Relay Client Proxy, and Control Runtime purposes are mutually exclusive. The
 only ticket audiences
 are `praxis-control` and `praxis-relay`; adding a consumer is a code-reviewed

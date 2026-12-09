@@ -91,7 +91,7 @@ func TestSignerIssuesAudienceAndRouteBoundConnectionTicket(t *testing.T) {
 		Issuer: "https://identity.example.com/runtime", Subject: "runtime:runtime-a", Audience: "praxis-relay",
 		AuthorizedParty: "service:praxis-control", TokenID: "cti_example", TenantID: "tenant-a", UserID: "user-a",
 		RuntimeID: "runtime-a", ExecutionProfile: "standard", NodeID: "node-a", RouteID: "route-a", AuthorizationRevision: "revision-a",
-		Purpose:  "relay_client_proxy",
+		Purpose: "relay_client_proxy", ProofKeyThumbprint: base64.RawURLEncoding.EncodeToString(make([]byte, 32)),
 		IssuedAt: issuedAt, ExpiresAt: issuedAt.Add(time.Minute),
 	}
 	token, err := signer.IssueConnectionTicket(claims)
@@ -99,7 +99,7 @@ func TestSignerIssuesAudienceAndRouteBoundConnectionTicket(t *testing.T) {
 		t.Fatal(err)
 	}
 	verified, err := signer.VerifyConnectionTicket(token, claims.Issuer, claims.Audience, issuedAt.Add(30*time.Second))
-	if err != nil || verified.RouteID != "route-a" || verified.Purpose != "relay_client_proxy" || verified.UserID != "user-a" || verified.AuthorizedParty != "service:praxis-control" {
+	if err != nil || verified.RouteID != "route-a" || verified.Purpose != "relay_client_proxy" || verified.UserID != "user-a" || verified.AuthorizedParty != "service:praxis-control" || verified.ProofKeyThumbprint != claims.ProofKeyThumbprint {
 		t.Fatalf("verified=%+v err=%v", verified, err)
 	}
 	if _, err := signer.VerifyConnectionTicket(token, claims.Issuer, "praxis-control", issuedAt.Add(30*time.Second)); err == nil {

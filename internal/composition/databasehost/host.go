@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	ormdialect "github.com/domainry/domainry-orm/dialect"
@@ -16,7 +17,7 @@ import (
 	ormmysql "github.com/domainry/domainry-orm/mysql"
 	ormpostgres "github.com/domainry/domainry-orm/postgres"
 	ormsqlite "github.com/domainry/domainry-orm/sqlite"
-	_ "github.com/go-sql-driver/mysql"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
@@ -33,7 +34,7 @@ func ConfigFromEnvironment() (Config, error) {
 		Driver:     strings.ToLower(environment("DATABASE_DRIVER", "sqlite")),
 		DSN:        strings.TrimSpace(os.Getenv("DATABASE_DSN")),
 		Schema:     strings.TrimSpace(os.Getenv("DATABASE_SCHEMA")),
-		SQLitePath: environment("APP_DB_PATH", "data/runtime.db"),
+		SQLitePath: environment("APP_DB_PATH", "data/identity.db"),
 	}
 	switch config.Driver {
 	case "sqlite":
@@ -47,12 +48,12 @@ func ConfigFromEnvironment() (Config, error) {
 		if config.Schema == "" {
 			config.Schema = "public"
 		}
-	case "mysql":
+	case "mysql", "tidb":
 		if config.DSN == "" {
-			return Config{}, errors.New("DATABASE_DSN is required when DATABASE_DRIVER=mysql")
+			return Config{}, fmt.Errorf("DATABASE_DSN is required when DATABASE_DRIVER=%s", config.Driver)
 		}
 		if config.Schema != "" {
-			return Config{}, errors.New("DATABASE_SCHEMA is not supported when DATABASE_DRIVER=mysql")
+			return Config{}, fmt.Errorf("DATABASE_SCHEMA is not supported when DATABASE_DRIVER=%s", config.Driver)
 		}
 	default:
 		return Config{}, fmt.Errorf("unsupported DATABASE_DRIVER %q", config.Driver)
@@ -73,11 +74,17 @@ func Open(ctx context.Context, config Config) (*Host, error) {
 	if ctx == nil {
 		return nil, errors.New("database context is required")
 	}
+	config.Driver = strings.ToLower(strings.TrimSpace(config.Driver))
+	config.Schema = strings.TrimSpace(config.Schema)
 	profile, sqlDriver, dsn, filePath, err := resolveConnection(config)
 	if err != nil {
 		return nil, err
 	}
-	renderer, err := ormdialect.ParseRenderer(config.Driver, config.Schema, "")
+	rendererDriver := config.Driver
+	if rendererDriver == "tidb" {
+		rendererDriver = "mysql"
+	}
+	renderer, err := ormdialect.ParseRenderer(rendererDriver, config.Schema, "")
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +104,10 @@ func Open(ctx context.Context, config Config) (*Host, error) {
 	if err := database.PingContext(pingContext); err != nil {
 		_ = database.Close()
 		return nil, fmt.Errorf("connect %s database", config.Driver)
+	}
+	if err := verifyDatabaseEngine(pingContext, database, config.Driver); err != nil {
+		_ = database.Close()
+		return nil, err
 	}
 	if filePath != "" {
 		if err := os.Chmod(filePath, 0o600); err != nil {
@@ -134,9 +145,53 @@ func resolveConnection(config Config) (ormdriver.Profile, string, string, string
 		return ormpostgres.NewProfile(), "pgx", strings.TrimSpace(config.DSN), "", nil
 	case "mysql":
 		return ormmysql.NewProfile(), "mysql", strings.TrimSpace(config.DSN), "", nil
+	case "tidb":
+		dsn, err := tiDBDSN(config.DSN)
+		if err != nil {
+			return nil, "", "", "", err
+		}
+		return newTiDBProfile(), "mysql", dsn, "", nil
 	default:
 		return nil, "", "", "", fmt.Errorf("unsupported database driver %q", config.Driver)
 	}
+}
+
+func tiDBDSN(value string) (string, error) {
+	config, err := mysqldriver.ParseDSN(strings.TrimSpace(value))
+	if err != nil {
+		return "", errors.New("DATABASE_DSN is not a valid TiDB DSN")
+	}
+	if config.Params == nil {
+		config.Params = make(map[string]string)
+	}
+	for key := range config.Params {
+		if strings.EqualFold(key, "tidb_skip_isolation_level_check") {
+			return "", errors.New("TiDB isolation-level checks cannot be disabled")
+		}
+		if strings.EqualFold(key, "tidb_txn_mode") {
+			delete(config.Params, key)
+		}
+	}
+	config.Params["tidb_txn_mode"] = "'pessimistic'"
+	return config.FormatDSN(), nil
+}
+
+func verifyDatabaseEngine(ctx context.Context, database *sql.DB, driver string) error {
+	if driver != "mysql" && driver != "tidb" {
+		return nil
+	}
+	var version string
+	if err := database.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); err != nil {
+		return fmt.Errorf("verify %s database engine", driver)
+	}
+	isTiDB := strings.Contains(strings.ToLower(version), "tidb")
+	if driver == "tidb" && !isTiDB {
+		return errors.New("DATABASE_DRIVER=tidb requires a TiDB server")
+	}
+	if driver == "mysql" && isTiDB {
+		return errors.New("TiDB must use DATABASE_DRIVER=tidb")
+	}
+	return nil
 }
 
 func secureSQLitePath(path string) (string, error) {
@@ -148,15 +203,35 @@ func secureSQLitePath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if information, statErr := os.Lstat(absolute); statErr == nil {
-		if !information.Mode().IsRegular() || information.Mode()&os.ModeSymlink != 0 {
-			return "", errors.New("SQLite database must be a regular file and not a symbolic link")
-		}
-	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return "", statErr
-	}
 	if err := os.MkdirAll(filepath.Dir(absolute), 0o700); err != nil {
 		return "", err
+	}
+	directoryInformation, err := os.Stat(filepath.Dir(absolute))
+	if err != nil {
+		return "", err
+	}
+	if !directoryInformation.IsDir() || directoryInformation.Mode().Perm()&0o022 != 0 {
+		return "", errors.New("SQLite database directory must not be group/world writable")
+	}
+	information, statErr := os.Lstat(absolute)
+	if errors.Is(statErr, os.ErrNotExist) {
+		file, err := os.OpenFile(absolute, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+		if err != nil {
+			return "", errors.New("create SQLite database")
+		}
+		if err := file.Close(); err != nil {
+			return "", errors.New("close SQLite database")
+		}
+		information, statErr = os.Lstat(absolute)
+	}
+	if statErr != nil {
+		return "", statErr
+	}
+	if !information.Mode().IsRegular() || information.Mode()&os.ModeSymlink != 0 || information.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("SQLite database must be a private regular file")
+	}
+	if stat, ok := information.Sys().(*syscall.Stat_t); !ok || stat.Nlink != 1 {
+		return "", errors.New("SQLite database must have exactly one link")
 	}
 	return absolute, nil
 }

@@ -3,6 +3,7 @@ package serviceidentity
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,39 @@ import (
 
 	runtimeidentitydomain "github.com/domainry/praxis-identity/internal/domain/runtimeidentity"
 )
+
+func TestRuntimeIdentityClientBindsConnectionTicketToProofKey(t *testing.T) {
+	thumbprint := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	client := runtimeIdentityTestClient(t, func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case exchangePath:
+			return runtimeIdentityExchangeResponse(request, "connection_ticket", "create")
+		case connectionTicketPath:
+			var input struct {
+				ProofKeyThumbprint string `json:"proof_key_thumbprint"`
+			}
+			if json.NewDecoder(request.Body).Decode(&input) != nil || input.ProofKeyThumbprint != thumbprint {
+				t.Fatal("connection ticket request did not preserve the Holder key thumbprint")
+			}
+			return clientJSONResponse(http.StatusCreated, map[string]any{
+				"access_token": "connection-ticket", "token_type": "Bearer", "expires_at": clientTestNow.Add(time.Minute),
+				"tenant_id": "tenant-a", "user_id": "user-a", "runtime_id": "runtime-a", "execution_profile": "standard",
+				"node_id": "node-a", "audience": "praxis-relay", "route_id": "route-a", "purpose": "relay_node_tunnel",
+				"authorization_revision": "revision-a", "proof_key_thumbprint": thumbprint,
+			}), nil
+		default:
+			return nil, errors.New("unexpected path")
+		}
+	})
+	ticket, err := client.IssueConnectionTicket(t.Context(), ConnectionTicketRequest{
+		TenantID: "tenant-a", RuntimeAccessToken: "runtime-token", RuntimeAudience: "praxis-runtime",
+		Audience: "praxis-relay", RouteID: "route-a", Purpose: "relay_node_tunnel",
+		ProofKeyThumbprint: thumbprint, TTL: time.Minute,
+	})
+	if err != nil || ticket.ProofKeyThumbprint != thumbprint {
+		t.Fatalf("ticket=%v err=%v", ticket, err)
+	}
+}
 
 func TestRuntimeIdentityClientUsesExactGrantAndRedactsCredentials(t *testing.T) {
 	client := runtimeIdentityTestClient(t, func(request *http.Request) (*http.Response, error) {
