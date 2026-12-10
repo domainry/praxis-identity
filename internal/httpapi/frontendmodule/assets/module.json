@@ -2,11 +2,11 @@
   "schema": "praxis-console-source-module-v1",
   "module_key": "praxis-identity",
   "owner_service": "praxis-identity",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "shell_contract_version": "praxis-console-shell-v1",
-  "frontend_entry": "/praxis/modules/praxis-identity/0.4.0/praxis-identity-module.v0.4.0.js",
-  "content_digest_sha256": "757ff30d48f8bb23fb6c20172583ab05332c9e50d79ffe048a5987b153a2bc69",
-  "integrity": "sha256-dX/zDUj4uyP7bCAXJYOrBTMsnlDXn/4EilmHsVOivGk=",
+  "frontend_entry": "/praxis/modules/praxis-identity/0.5.0/praxis-identity-module.v0.5.0.js",
+  "content_digest_sha256": "12073f8f02ccd530a5ec4dd982442ca4bae00f1b4d1d8504ee95f5b1731918fd",
+  "integrity": "sha256-Egc/jwLM1TCl7E3ZgkQspLrgDxtNHYUE7pX1sXMZGP0=",
   "routes": [
     {
       "path": "/identity/workload-keys",
@@ -27,6 +27,13 @@
       "export": "mountPraxisIdentityMembersModule",
       "required_capabilities": [
         "identity.users.search"
+      ]
+    },
+    {
+      "path": "/roles",
+      "export": "mountPraxisIdentityRolesModule",
+      "required_capabilities": [
+        "identity.roles.search"
       ]
     }
   ],
@@ -72,6 +79,20 @@
       "required_capabilities": [
         "identity.users.search"
       ]
+    },
+    {
+      "group": "identity",
+      "key": "roles",
+      "route": "/roles",
+      "icon": "shield-check",
+      "labels": {
+        "en-US": "Roles",
+        "zh-CN": "角色权限",
+        "ja-JP": "ロールと権限"
+      },
+      "required_capabilities": [
+        "identity.roles.search"
+      ]
     }
   ],
   "api_bindings": [
@@ -83,7 +104,9 @@
       "methods": [
         "GET",
         "POST",
-        "PATCH"
+        "PATCH",
+        "PUT",
+        "DELETE"
       ],
       "browser_session_path": "/api/identity/v1/auth"
     }

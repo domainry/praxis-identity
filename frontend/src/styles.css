@@ -831,6 +831,110 @@
   color: var(--pi-secondary);
 }
 
+.pi-role-name {
+  display: inline-flex;
+  min-width: 210px;
+  align-items: center;
+  gap: 9px;
+}
+
+.pi-role-name > i {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: #355b9c;
+  background: #edf2ff;
+}
+
+.pi-role-name > span { display: grid; min-width: 0; }
+.pi-role-name strong, .pi-role-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-role-name small { max-width: 300px; color: var(--pi-secondary); font-size: 12px; }
+
+.pi-dialog--wide { width: min(calc(100vw - 32px), 1040px); }
+
+.pi-role-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.pi-role-editor-grid .pi-field:nth-child(3), .pi-role-editor-grid .pi-field:last-child { grid-column: 1 / -1; }
+
+.pi-role-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 20px;
+  border: 1px solid var(--pi-divider);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--pi-divider);
+}
+
+.pi-role-facts > div, .pi-impact-grid > div {
+  display: grid;
+  gap: 4px;
+  min-height: 72px;
+  padding: 12px;
+  background: var(--pi-surface);
+}
+
+.pi-role-facts span, .pi-impact-grid span { color: var(--pi-secondary); font-size: 11px; }
+.pi-role-facts code, .pi-role-facts strong { overflow-wrap: anywhere; font-size: 13px; }
+
+.pi-role-policy-summary { display: grid; gap: 8px; padding: 0 20px 20px; color: var(--pi-secondary); font-size: 12px; }
+.pi-role-policy-summary p, .pi-role-readonly { margin: 0; padding: 10px; border: 1px solid #dce5f9; border-radius: 7px; color: #355b9c; background: #f5f8ff; }
+.pi-drawer > .pi-dialog-actions { margin-top: auto; padding: 14px 20px; border-top: 1px solid var(--pi-divider); }
+
+.pi-busy-toast {
+  position: fixed;
+  z-index: 1100;
+  right: 20px;
+  bottom: 20px;
+  padding: 10px 14px;
+  border: 1px solid var(--pi-divider);
+  border-radius: 7px;
+  background: var(--pi-surface);
+  box-shadow: 0 8px 28px rgba(20, 27, 38, 0.16);
+}
+
+.pi-role-impact { display: grid; gap: 5px; margin: 14px 0; padding: 12px; border: 1px solid #f0cfcc; border-radius: 7px; background: var(--pi-danger-bg); }
+.pi-role-impact span { color: var(--pi-secondary); font-size: 12px; }
+
+.pi-role-policy { display: grid; gap: 16px; }
+.pi-role-readonly { display: flex; align-items: center; gap: 8px; }
+.pi-role-policy-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--pi-secondary); font-size: 12px; }
+.pi-role-policy-meta code { overflow-wrap: anywhere; color: var(--pi-text); }
+.pi-role-search { max-width: none; flex: none; }
+
+.pi-policy-section { border: 1px solid var(--pi-divider); border-radius: 8px; overflow: hidden; }
+.pi-policy-section > header, .pi-role-impact-preview > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border-bottom: 1px solid var(--pi-divider); background: var(--pi-muted); }
+.pi-policy-section h3, .pi-policy-section p { margin: 0; }
+.pi-policy-section h3 { font-size: 14px; }
+.pi-policy-section p, .pi-policy-section header > span, .pi-role-impact-preview header span { color: var(--pi-secondary); font-size: 12px; }
+
+.pi-permission-list { max-height: 320px; overflow: auto; }
+.pi-permission-row { display: grid; grid-template-columns: minmax(0, 1fr) 180px; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid #edf0f3; }
+.pi-permission-row:last-child { border-bottom: 0; }
+.pi-permission-row.is-selected { background: #f8faff; }
+.pi-permission-row > label { display: flex; align-items: flex-start; gap: 10px; min-width: 0; cursor: pointer; }
+.pi-permission-row > label > input { margin-top: 4px; }
+.pi-permission-row > label > span { display: grid; min-width: 0; }
+.pi-permission-row small, .pi-permission-row code { overflow: hidden; color: var(--pi-secondary); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+
+.pi-field-rule-list { display: grid; }
+.pi-field-rule-list > div { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid #edf0f3; }
+.pi-field-rule-list > p { margin: 0; padding: 22px; color: var(--pi-secondary); text-align: center; }
+.pi-field-rule-list span { color: var(--pi-secondary); font-size: 12px; }
+.pi-field-rule-list .pi-button { width: 32px; min-height: 30px; padding: 0; }
+
+.pi-role-impact-preview { border: 1px solid #e6c783; border-radius: 8px; overflow: hidden; }
+.pi-role-impact-preview > header { border-bottom-color: #e6c783; background: #fffaf0; }
+.pi-role-impact-preview header > div { display: grid; }
+.pi-impact-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--pi-divider); }
+.pi-impact-grid > div { min-height: 62px; }
+.pi-field-toggles { display: flex; flex-wrap: wrap; gap: 14px; }
+.pi-field-toggles label { display: inline-flex; align-items: center; gap: 7px; }
+
 .pi-mobile-list { display: none; }
 
 .pi-mobile-card {
@@ -900,6 +1004,11 @@
   .pi-pagination > div { width: 100%; justify-content: space-between; }
   .pi-pagination .pi-button { min-height: 44px; }
   .pi-drawer { width: 100vw; max-width: none; }
+  .pi-permission-row { grid-template-columns: minmax(0, 1fr); }
+  .pi-permission-row .pi-select { width: 100%; }
+  .pi-field-rule-list > div { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .pi-field-rule-list > div > span { grid-column: 1 / -1; grid-row: 2; }
+  .pi-impact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 620px) {
@@ -926,6 +1035,10 @@
   .pi-definition > span:last-child { text-align: left; }
   .pi-drawer-actions { flex-direction: column; }
   .pi-drawer-actions .pi-button { width: 100%; min-height: 44px; }
+  .pi-role-editor-grid, .pi-role-facts { grid-template-columns: 1fr; }
+  .pi-role-editor-grid .pi-field:nth-child(3), .pi-role-editor-grid .pi-field:last-child { grid-column: auto; }
+  .pi-policy-section > header, .pi-role-impact-preview > header { align-items: stretch; flex-direction: column; }
+  .pi-policy-section > header .pi-button, .pi-role-impact-preview > header .pi-button { width: 100%; }
 }
 
 @keyframes pi-sheet-in { from { opacity: 0; transform: translateY(18px); } }

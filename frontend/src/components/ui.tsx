@@ -48,11 +48,11 @@ export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
-export function DialogContent({ title, description, closeLabel, children, kind = "dialog" }: { title: string; description?: string; closeLabel: string; children: ReactNode; kind?: "dialog" | "drawer" }) {
+export function DialogContent({ title, description, closeLabel, children, kind = "dialog" }: { title: string; description?: string; closeLabel: string; children: ReactNode; kind?: "dialog" | "drawer" | "wide" }) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="pi-overlay" />
-      <DialogPrimitive.Content className={kind === "drawer" ? "pi-drawer" : "pi-dialog"}>
+      <DialogPrimitive.Content className={kind === "drawer" ? "pi-drawer" : kind === "wide" ? "pi-dialog pi-dialog--wide" : "pi-dialog"}>
         <div className="pi-dialog-heading">
           <div>
             <DialogPrimitive.Title className="pi-dialog-title">{title}</DialogPrimitive.Title>

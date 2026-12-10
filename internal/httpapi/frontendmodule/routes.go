@@ -15,13 +15,13 @@ import (
 )
 
 const (
-	ModuleBasePath = "/praxis/modules/praxis-identity/0.4.0"
+	ModuleBasePath = "/praxis/modules/praxis-identity/0.5.0"
 	manifestPath   = ModuleBasePath + "/module.json"
-	assetName      = "praxis-identity-module.v0.4.0.js"
+	assetName      = "praxis-identity-module.v0.5.0.js"
 	assetPath      = ModuleBasePath + "/" + assetName
 )
 
-//go:embed assets/module.json assets/praxis-identity-module.v0.4.0.js
+//go:embed assets/module.json assets/praxis-identity-module.v0.5.0.js
 var distribution embed.FS
 
 type descriptor struct {
@@ -108,7 +108,7 @@ func validateDescriptor(value descriptor, asset []byte) error {
 	organizationReadCapability := []string{"identity.organization_units.list"}
 	memberReadCapability := []string{"identity.users.search"}
 	if value.Schema != "praxis-console-source-module-v1" || value.ModuleKey != "praxis-identity" || value.OwnerService != "praxis-identity" ||
-		value.Version != "0.4.0" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
+		value.Version != "0.5.0" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
 		value.MinimumConsoleVersion != "0.1.0" || len(value.Routes) != 3 || value.Routes[0].Path != "/identity/workload-keys" ||
 		value.Routes[0].Export != "mountPraxisIdentityModule" || !exactStrings(value.Routes[0].RequiredCapabilities, readCapability) ||
 		value.Routes[1].Path != "/organizations" || value.Routes[1].Export != "mountPraxisIdentityOrganizationsModule" ||

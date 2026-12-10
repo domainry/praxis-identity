@@ -282,6 +282,9 @@ func Run(ctx context.Context, config Config) error {
 	memberManagementRoutes := identityhttp.MemberManagementAlias(handler)
 	root.Handle(identityhttp.MemberManagementBasePath, memberManagementRoutes)
 	root.Handle(identityhttp.MemberManagementBasePath+"/", memberManagementRoutes)
+	roleManagementRoutes := identityhttp.RoleManagementAlias(handler)
+	root.Handle(identityhttp.RoleManagementBasePath, roleManagementRoutes)
+	root.Handle(identityhttp.RoleManagementBasePath+"/", roleManagementRoutes)
 	root.Handle(identityhttp.OrganizationUnitManagementBasePath, identityhttp.OrganizationUnitManagementAlias(handler))
 	root.Handle("/", handler)
 	server := &http.Server{
