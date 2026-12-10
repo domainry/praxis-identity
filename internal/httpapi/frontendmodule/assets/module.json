@@ -2,11 +2,11 @@
   "schema": "praxis-console-source-module-v1",
   "module_key": "praxis-identity",
   "owner_service": "praxis-identity",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "shell_contract_version": "praxis-console-shell-v1",
-  "frontend_entry": "/praxis/modules/praxis-identity/0.5.0/praxis-identity-module.v0.5.0.js",
-  "content_digest_sha256": "12073f8f02ccd530a5ec4dd982442ca4bae00f1b4d1d8504ee95f5b1731918fd",
-  "integrity": "sha256-Egc/jwLM1TCl7E3ZgkQspLrgDxtNHYUE7pX1sXMZGP0=",
+  "frontend_entry": "/praxis/modules/praxis-identity/0.6.0/praxis-identity-module.v0.6.0.js",
+  "content_digest_sha256": "4cfabc10b9c7e9ba921d1ab4776459c23ff8f24ea5a7de6b70e285d05442bb8e",
+  "integrity": "sha256-TPq8ELnH6bqSHRq0d2RZwj/48k6lp95rcOKF0FRCu44=",
   "routes": [
     {
       "path": "/identity/workload-keys",
@@ -34,6 +34,13 @@
       "export": "mountPraxisIdentityRolesModule",
       "required_capabilities": [
         "identity.roles.search"
+      ]
+    },
+    {
+      "path": "/service-accounts",
+      "export": "mountPraxisIdentityServiceAccountsModule",
+      "required_capabilities": [
+        "identity.users.search"
       ]
     }
   ],
@@ -92,6 +99,20 @@
       },
       "required_capabilities": [
         "identity.roles.search"
+      ]
+    },
+    {
+      "group": "identity",
+      "key": "service-accounts",
+      "route": "/service-accounts",
+      "icon": "bot",
+      "labels": {
+        "en-US": "Service accounts",
+        "zh-CN": "服务账号",
+        "ja-JP": "サービスアカウント"
+      },
+      "required_capabilities": [
+        "identity.users.search"
       ]
     }
   ],

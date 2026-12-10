@@ -11,7 +11,7 @@ export default defineConfig({
     lib: {
       entry: "src/index.tsx",
       formats: ["es"],
-      fileName: () => "praxis-identity-module.v0.5.0.js",
+      fileName: () => "praxis-identity-module.v0.6.0.js",
     },
     outDir: "../internal/httpapi/frontendmodule/assets",
     rollupOptions: {

@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(root, "../internal/httpapi/frontendmodule/assets");
-const entry = "praxis-identity-module.v0.5.0.js";
-const moduleBasePath = "/praxis/modules/praxis-identity/0.5.0";
+const entry = "praxis-identity-module.v0.6.0.js";
+const moduleBasePath = "/praxis/modules/praxis-identity/0.6.0";
 const assetPath = resolve(output, entry);
 const generated = (await readFile(assetPath)).toString("utf8");
 const source = generated.replace(/[\t ]+$/gm, "");
@@ -35,7 +35,7 @@ const descriptor = {
   schema: "praxis-console-source-module-v1",
   module_key: "praxis-identity",
   owner_service: "praxis-identity",
-  version: "0.5.0",
+  version: "0.6.0",
   shell_contract_version: "praxis-console-shell-v1",
   frontend_entry: `${moduleBasePath}/${entry}`,
   content_digest_sha256: digest,
@@ -60,6 +60,11 @@ const descriptor = {
       path: "/roles",
       export: "mountPraxisIdentityRolesModule",
       required_capabilities: ["identity.roles.search"]
+    },
+    {
+      path: "/service-accounts",
+      export: "mountPraxisIdentityServiceAccountsModule",
+      required_capabilities: ["identity.users.search"]
     }
   ],
   navigation: [
@@ -110,6 +115,18 @@ const descriptor = {
         "ja-JP": "ロールと権限"
       },
       required_capabilities: ["identity.roles.search"]
+    },
+    {
+      group: "identity",
+      key: "service-accounts",
+      route: "/service-accounts",
+      icon: "bot",
+      labels: {
+        "en-US": "Service accounts",
+        "zh-CN": "服务账号",
+        "ja-JP": "サービスアカウント"
+      },
+      required_capabilities: ["identity.users.search"]
     }
   ],
   api_bindings: [{

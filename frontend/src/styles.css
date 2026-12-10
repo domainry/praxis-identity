@@ -6,6 +6,50 @@
   box-sizing: border-box;
 }
 
+.pi-account-tabs { display: inline-flex; gap: 4px; padding: 4px; margin: 14px 16px 0; border: 1px solid var(--pi-divider); border-radius: 10px; background: var(--pi-muted); }
+.pi-account-tabs button { min-height: 32px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--pi-secondary); font: inherit; font-size: 13px; cursor: pointer; }
+.pi-account-tabs button[aria-selected="true"] { background: var(--pi-surface); color: var(--pi-text); box-shadow: inset 0 0 0 1px var(--pi-divider-strong); }
+.pi-card-list { display: none; }
+.pi-account-card { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px; border: 1px solid var(--pi-divider); border-radius: 10px; background: var(--pi-surface); color: var(--pi-text); text-align: left; }
+.pi-account-card span:first-child { min-width: 0; display: grid; gap: 3px; }
+.pi-account-card small { overflow: hidden; color: var(--pi-secondary); text-overflow: ellipsis; }
+.pi-service-drawer { display: grid; gap: 18px; }
+.pi-detail-section { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--pi-divider); border-radius: 10px; background: var(--pi-surface); }
+.pi-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.pi-section-heading h3, .pi-detail-section h3 { margin: 0; font-size: 14px; }
+.pi-section-heading p { margin: 4px 0 0; color: var(--pi-secondary); font-size: 12px; line-height: 1.5; }
+.pi-muted { margin: 0; color: var(--pi-secondary); font-size: 13px; }
+.pi-credential-list { display: grid; gap: 8px; }
+.pi-credential-row { display: grid; grid-template-columns: minmax(120px, .8fr) minmax(170px, 1.4fr) auto auto; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--pi-divider); }
+.pi-credential-row:first-child { border-top: 0; }
+.pi-credential-row > div { min-width: 0; display: grid; gap: 3px; }
+.pi-credential-row small { color: var(--pi-secondary); overflow-wrap: anywhere; }
+.pi-credential-scope span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-role-chip-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.pi-role-chip { display: inline-flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--pi-divider); border-radius: 8px; }
+.pi-role-chip > span { display: grid; gap: 1px; }
+.pi-role-chip small { color: var(--pi-secondary); }
+.pi-role-chip button { display: grid; place-items: center; padding: 3px; border: 0; background: transparent; color: var(--pi-danger); cursor: pointer; }
+.pi-effective-summary { display: flex; flex-wrap: wrap; gap: 8px; }
+.pi-effective-summary span, .pi-effective-summary code { padding: 6px 8px; border-radius: 7px; background: var(--pi-muted); color: var(--pi-secondary); font-size: 12px; }
+.pi-structured-list { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--pi-divider); border-radius: 9px; }
+.pi-structured-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.pi-grant-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+.pi-secret-surface { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--pi-divider-strong); border-radius: 9px; background: var(--pi-muted); }
+.pi-secret-surface code { min-width: 0; overflow-wrap: anywhere; user-select: all; }
+
+@media (max-width: 720px) {
+  .pi-table { display: none; }
+  .pi-card-list { display: grid; gap: 8px; padding: 10px; }
+  .pi-account-tabs { display: flex; }
+  .pi-account-tabs button { flex: 1; }
+  .pi-credential-row { grid-template-columns: 1fr auto; }
+  .pi-credential-scope, .pi-credential-row > div:last-child { grid-column: 1 / -1; }
+  .pi-grant-row { grid-template-columns: 1fr auto; }
+  .pi-grant-row .pi-input:nth-child(2) { grid-column: 1; }
+  .pi-secret-surface { grid-template-columns: 1fr; }
+}
+
 :where(.pi-page, .pi-dialog, .pi-drawer, .pi-alert-dialog) {
   --pi-canvas: #f5f6f8;
   --pi-surface: #ffffff;
