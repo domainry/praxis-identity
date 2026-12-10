@@ -1,11 +1,6 @@
 package identitymodule
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"regexp"
 	"strings"
@@ -65,41 +60,20 @@ func OrganizationUnitManagementAlias(next http.Handler) http.Handler {
 }
 
 func validateOrganizationUnitMutation(response http.ResponseWriter, request *http.Request, pathID string) bool {
-	mediaType, parameters, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" || len(parameters) != 0 {
-		writeOrganizationUnitError(response, http.StatusUnsupportedMediaType, "content_type_must_be_application_json")
-		return false
-	}
-	if request.ContentLength > 64<<10 {
-		writeOrganizationUnitError(response, http.StatusRequestEntityTooLarge, "request_body_too_large")
-		return false
-	}
-	request.Body = http.MaxBytesReader(response, request.Body, 64<<10)
-	content, err := io.ReadAll(request.Body)
-	if err != nil {
-		writeOrganizationUnitError(response, http.StatusRequestEntityTooLarge, "request_body_too_large")
-		return false
-	}
-	if len(content) == 0 || rejectOrganizationUnitDuplicateJSONNames(content) != nil {
-		writeOrganizationUnitError(response, http.StatusBadRequest, "invalid_organization_unit_request")
-		return false
-	}
 	var mutation organizationUnitMutation
-	decoder := json.NewDecoder(bytes.NewReader(content))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&mutation) != nil || decoder.Decode(&struct{}{}) != io.EOF || !validOrganizationUnitMutation(mutation, pathID) {
-		writeOrganizationUnitError(response, http.StatusBadRequest, "invalid_organization_unit_request")
+	if !decodeManagementJSON(response, request, 64<<10, "invalid_organization_unit_request", &mutation) || !validOrganizationUnitMutation(mutation, pathID) {
+		if response.Header().Get("Content-Type") == "" {
+			writeManagementError(response, http.StatusBadRequest, "invalid_organization_unit_request")
+		}
 		return false
 	}
-	request.Body = io.NopCloser(bytes.NewReader(content))
-	request.ContentLength = int64(len(content))
 	return true
 }
 
 func validOrganizationUnitMutation(value organizationUnitMutation, pathID string) bool {
 	if value.ID < 0 || !organizationUnitIdentifier.MatchString(value.OrganizationUnitID) ||
-		(pathID != "" && value.OrganizationUnitID != pathID) || !boundedOrganizationUnitText(value.Code, 128) ||
-		!boundedOrganizationUnitText(value.Name, 256) || !validOrganizationUnitNodeType(value.NodeType) ||
+		(pathID != "" && value.OrganizationUnitID != pathID) || !boundedManagementPlainText(value.Code, 1, 128) ||
+		!boundedManagementPlainText(value.Name, 1, 256) || !validOrganizationUnitNodeType(value.NodeType) ||
 		(value.ParentID != nil && !organizationUnitIdentifier.MatchString(*value.ParentID)) ||
 		(value.Path != "" && (len(value.Path) > 2_048 || strings.ContainsAny(value.Path, "\x00\r\n<>"))) ||
 		len(value.AncestorIDs) > 64 || value.Depth < 0 || value.Depth > 64 ||
@@ -115,11 +89,6 @@ func validOrganizationUnitMutation(value organizationUnitMutation, pathID string
 	return true
 }
 
-func boundedOrganizationUnitText(value string, maximum int) bool {
-	value = strings.TrimSpace(value)
-	return value != "" && len(value) <= maximum && !strings.ContainsAny(value, "\x00\r\n<>")
-}
-
 func validOrganizationUnitNodeType(value string) bool {
 	switch value {
 	case "company", "division", "department", "team", "region", "store", "warehouse":
@@ -127,67 +96,6 @@ func validOrganizationUnitNodeType(value string) bool {
 	default:
 		return false
 	}
-}
-
-func rejectOrganizationUnitDuplicateJSONNames(value []byte) error {
-	decoder := json.NewDecoder(bytes.NewReader(value))
-	var walk func() error
-	walk = func() error {
-		token, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		delimiter, compound := token.(json.Delim)
-		if !compound {
-			return nil
-		}
-		switch delimiter {
-		case '{':
-			seen := map[string]struct{}{}
-			for decoder.More() {
-				nameToken, tokenErr := decoder.Token()
-				if tokenErr != nil {
-					return tokenErr
-				}
-				name, ok := nameToken.(string)
-				if !ok {
-					return errors.New("invalid JSON object member")
-				}
-				if _, duplicate := seen[name]; duplicate {
-					return errors.New("duplicate JSON object member")
-				}
-				seen[name] = struct{}{}
-				if err := walk(); err != nil {
-					return err
-				}
-			}
-			_, err = decoder.Token()
-			return err
-		case '[':
-			for decoder.More() {
-				if err := walk(); err != nil {
-					return err
-				}
-			}
-			_, err = decoder.Token()
-			return err
-		default:
-			return errors.New("invalid JSON delimiter")
-		}
-	}
-	if err := walk(); err != nil {
-		return err
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("unexpected trailing JSON value")
-	}
-	return nil
-}
-
-func writeOrganizationUnitError(response http.ResponseWriter, status int, code string) {
-	response.Header().Set("Content-Type", "application/json")
-	response.WriteHeader(status)
-	_ = json.NewEncoder(response).Encode(map[string]string{"code": code})
 }
 
 func allowedOrganizationUnitMethods(suffix string) string {

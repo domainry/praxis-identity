@@ -279,6 +279,9 @@ func Run(ctx context.Context, config Config) error {
 	root := http.NewServeMux()
 	root.Handle("GET /live", healthHandler(nil))
 	root.Handle("GET /ready", healthHandler(database.Database().PingContext))
+	memberManagementRoutes := identityhttp.MemberManagementAlias(handler)
+	root.Handle(identityhttp.MemberManagementBasePath, memberManagementRoutes)
+	root.Handle(identityhttp.MemberManagementBasePath+"/", memberManagementRoutes)
 	root.Handle(identityhttp.OrganizationUnitManagementBasePath, identityhttp.OrganizationUnitManagementAlias(handler))
 	root.Handle("/", handler)
 	server := &http.Server{

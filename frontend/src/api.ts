@@ -152,6 +152,13 @@ export async function responseJSON(response: Response, limit = 64 * 1024): Promi
   }
 }
 
+export async function responseNoContent(response: Response): Promise<void> {
+  if (!response.ok) throw await failureFrom(response);
+  if (response.status !== 204) throw new ApiFailure(502, "invalid_response");
+  const text = await readLimitedText(response, 1);
+  if (text !== "") throw new ApiFailure(502, "invalid_response");
+}
+
 async function failureFrom(response: Response): Promise<ApiFailure> {
   let code = "request_failed";
   try {

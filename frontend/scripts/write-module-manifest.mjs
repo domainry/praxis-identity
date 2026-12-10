@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(root, "../internal/httpapi/frontendmodule/assets");
-const entry = "praxis-identity-module.v0.3.0.js";
-const moduleBasePath = "/praxis/modules/praxis-identity/0.3.0";
+const entry = "praxis-identity-module.v0.4.0.js";
+const moduleBasePath = "/praxis/modules/praxis-identity/0.4.0";
 const assetPath = resolve(output, entry);
 const generated = (await readFile(assetPath)).toString("utf8");
 const source = generated.replace(/[\t ]+$/gm, "");
@@ -35,7 +35,7 @@ const descriptor = {
   schema: "praxis-console-source-module-v1",
   module_key: "praxis-identity",
   owner_service: "praxis-identity",
-  version: "0.3.0",
+  version: "0.4.0",
   shell_contract_version: "praxis-console-shell-v1",
   frontend_entry: `${moduleBasePath}/${entry}`,
   content_digest_sha256: digest,
@@ -50,6 +50,11 @@ const descriptor = {
       path: "/organizations",
       export: "mountPraxisIdentityOrganizationsModule",
       required_capabilities: ["identity.organization_units.list"]
+    },
+    {
+      path: "/members",
+      export: "mountPraxisIdentityMembersModule",
+      required_capabilities: ["identity.users.search"]
     }
   ],
   navigation: [
@@ -76,6 +81,18 @@ const descriptor = {
         "ja-JP": "組織管理"
       },
       required_capabilities: ["identity.organization_units.list"]
+    },
+    {
+      group: "identity",
+      key: "members",
+      route: "/members",
+      icon: "users",
+      labels: {
+        "en-US": "Members",
+        "zh-CN": "成员管理",
+        "ja-JP": "メンバー管理"
+      },
+      required_capabilities: ["identity.users.search"]
     }
   ],
   api_bindings: [{

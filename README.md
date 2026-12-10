@@ -146,12 +146,13 @@ Service Principal exchange, Runtime Principal, JWKS, browser authentication,
 Remote SDK and SCIM remain separate protocol data planes and do not enter the
 browser management content/XSS policy.
 
-Praxis Identity owns the Workload Key management frontend source and publishes
-its approved ES module from the same process and port:
+Praxis Identity owns the Workload Key, Organization, and Human Member
+management frontend source and publishes its approved ES module from the same
+process and port:
 
-- `GET /praxis/modules/praxis-identity/0.3.0/module.json` returns the no-store Source Owner module
+- `GET /praxis/modules/praxis-identity/0.4.0/module.json` returns the no-store Source Owner module
   descriptor;
-- `GET /praxis/modules/praxis-identity/0.3.0/praxis-identity-module.v0.3.0.js` returns the
+- `GET /praxis/modules/praxis-identity/0.4.0/praxis-identity-module.v0.4.0.js` returns the
   immutable ES module with exact JavaScript MIME and an SHA-256 ETag.
 
 The frontend is React/TypeScript with project-owned Shadcn/Radix primitives,
@@ -168,6 +169,17 @@ distinguished from a raw 32-byte public key in a browser; operators must export
 the public key at the workload/HSM boundary. The build generates
 the descriptor and the Go server rejects a digest, integrity, audience,
 capability, entry, or asset mismatch before serving traffic.
+
+Human Member management uses a server-paginated, Data-Scope-aware search that
+the Go application adapter always narrows to `account_type=human`. Invitations
+are the primary creation flow and never return a password. Direct creation is a
+secondary flow whose initial password exists only in the open browser dialog;
+closing it clears the module state. Member details use a right Drawer, while
+disable, enable, and invitation resend use explicit confirmation dialogs. The
+adapter rejects tenant selectors, service-account confusion, unknown or
+duplicate JSON members, markup, trailing JSON, malformed queries, action
+bodies, and unowned nested Identity routes before forwarding to Domainry
+Identity's Principal, Permission, and Data Scope enforcement.
 
 The seeded login is `admin@example.com`; local development must keep
 `must_change_password=false`. Production validation in Domainry Identity

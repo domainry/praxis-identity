@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { WorkloadKeyClient, parsePage, parseWorkloadKey } from "./api";
+import { responseNoContent, WorkloadKeyClient, parsePage, parseWorkloadKey } from "./api";
 import type { PraxisIdentityHost } from "./contracts";
 
 const responseKey = {
@@ -17,6 +17,11 @@ const responseKey = {
 };
 
 describe("workload key response boundary", () => {
+  it("accepts only a truly empty 204 response for no-content operations", async () => {
+    await responseNoContent(new Response(null, { status: 204 }));
+    await assert.rejects(() => responseNoContent(new Response("{}", { status: 200 })), /invalid_response/);
+  });
+
   it("parses the public management projection", () => {
     const value = parseWorkloadKey(responseKey);
     assert.equal(value.applicationKey, "praxis-llm-gateway");

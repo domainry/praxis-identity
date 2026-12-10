@@ -15,13 +15,13 @@ import (
 )
 
 const (
-	ModuleBasePath = "/praxis/modules/praxis-identity/0.3.0"
+	ModuleBasePath = "/praxis/modules/praxis-identity/0.4.0"
 	manifestPath   = ModuleBasePath + "/module.json"
-	assetName      = "praxis-identity-module.v0.3.0.js"
+	assetName      = "praxis-identity-module.v0.4.0.js"
 	assetPath      = ModuleBasePath + "/" + assetName
 )
 
-//go:embed assets/module.json assets/praxis-identity-module.v0.3.0.js
+//go:embed assets/module.json assets/praxis-identity-module.v0.4.0.js
 var distribution embed.FS
 
 type descriptor struct {
@@ -106,19 +106,25 @@ func newRoutes(manifest, asset []byte) (http.Handler, error) {
 func validateDescriptor(value descriptor, asset []byte) error {
 	readCapability := []string{"praxis_service_workload_key.read"}
 	organizationReadCapability := []string{"identity.organization_units.list"}
+	memberReadCapability := []string{"identity.users.search"}
 	if value.Schema != "praxis-console-source-module-v1" || value.ModuleKey != "praxis-identity" || value.OwnerService != "praxis-identity" ||
-		value.Version != "0.3.0" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
-		value.MinimumConsoleVersion != "0.1.0" || len(value.Routes) != 2 || value.Routes[0].Path != "/identity/workload-keys" ||
+		value.Version != "0.4.0" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
+		value.MinimumConsoleVersion != "0.1.0" || len(value.Routes) != 3 || value.Routes[0].Path != "/identity/workload-keys" ||
 		value.Routes[0].Export != "mountPraxisIdentityModule" || !exactStrings(value.Routes[0].RequiredCapabilities, readCapability) ||
 		value.Routes[1].Path != "/organizations" || value.Routes[1].Export != "mountPraxisIdentityOrganizationsModule" ||
-		!exactStrings(value.Routes[1].RequiredCapabilities, organizationReadCapability) || len(value.Navigation) != 2 ||
+		!exactStrings(value.Routes[1].RequiredCapabilities, organizationReadCapability) ||
+		value.Routes[2].Path != "/members" || value.Routes[2].Export != "mountPraxisIdentityMembersModule" ||
+		!exactStrings(value.Routes[2].RequiredCapabilities, memberReadCapability) || len(value.Navigation) != 3 ||
 		value.Navigation[0].Group != "identity" || value.Navigation[0].Key != "workload-keys" ||
 		value.Navigation[0].Route != "/identity/workload-keys" || value.Navigation[0].Icon != "key-round" ||
 		!exactLabels(value.Navigation[0].Labels, map[string]string{"en-US": "Workload keys", "zh-CN": "工作负载密钥", "ja-JP": "ワークロードキー"}) ||
 		!exactStrings(value.Navigation[0].RequiredCapabilities, readCapability) || value.Navigation[1].Group != "identity" ||
 		value.Navigation[1].Key != "organizations" || value.Navigation[1].Route != "/organizations" || value.Navigation[1].Icon != "network" ||
 		!exactLabels(value.Navigation[1].Labels, map[string]string{"en-US": "Organizations", "zh-CN": "组织管理", "ja-JP": "組織管理"}) ||
-		!exactStrings(value.Navigation[1].RequiredCapabilities, organizationReadCapability) ||
+		!exactStrings(value.Navigation[1].RequiredCapabilities, organizationReadCapability) || value.Navigation[2].Group != "identity" ||
+		value.Navigation[2].Key != "members" || value.Navigation[2].Route != "/members" || value.Navigation[2].Icon != "users" ||
+		!exactLabels(value.Navigation[2].Labels, map[string]string{"en-US": "Members", "zh-CN": "成员管理", "ja-JP": "メンバー管理"}) ||
+		!exactStrings(value.Navigation[2].RequiredCapabilities, memberReadCapability) ||
 		len(value.APIBindings) != 1 || value.APIBindings[0].Audience != "praxis-identity" ||
 		!exactStrings(value.APIBindings[0].PathPrefixes, []string{"/praxis/management/"}) ||
 		!exactStrings(value.APIBindings[0].Methods, []string{"GET", "POST", "PATCH"}) || value.APIBindings[0].BrowserSessionPath != "/api/identity/v1/auth" ||
