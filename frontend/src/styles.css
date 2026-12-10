@@ -1056,6 +1056,41 @@
 .pi-warning { display: flex; gap: 9px; margin: 0; padding: 12px; border: 1px solid color-mix(in srgb, var(--pi-warning) 40%, var(--pi-divider)); border-radius: 8px; color: var(--pi-secondary); background: color-mix(in srgb, var(--pi-warning) 8%, var(--pi-surface)); }
 .pi-muted { color: var(--pi-secondary); }
 
+.pi-access-health { display: grid; grid-template-columns: minmax(220px, .75fr) minmax(0, 2.25fr); gap: 20px; margin-top: 20px; padding: 18px 20px; border: 1px solid var(--pi-divider); border-radius: 10px; background: var(--pi-surface); }
+.pi-access-health-heading { display: grid; align-content: center; gap: 7px; padding-right: 18px; border-right: 1px solid var(--pi-divider); }
+.pi-access-health-heading > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.pi-access-health-heading span { color: var(--pi-secondary); font-size: 13px; font-weight: 600; }
+.pi-access-health-heading strong { font-size: 28px; font-variant-numeric: tabular-nums; }
+.pi-access-health-heading p { margin: 0; color: var(--pi-secondary); font-size: 12px; }
+.pi-access-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; }
+.pi-access-metrics > div { min-width: 0; display: grid; gap: 5px; padding: 4px 16px; border-left: 1px solid var(--pi-divider); }
+.pi-access-metrics > div:first-child { border-left: 0; }
+.pi-access-metrics span { overflow: hidden; color: var(--pi-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.pi-access-metrics strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.pi-access-toolbar { justify-content: space-between; }
+.pi-tabs { display: inline-flex; align-items: center; gap: 8px; }
+.pi-tabs .pi-button { min-height: 34px; }
+.pi-access-subject { min-width: 0; display: grid; gap: 2px; }
+.pi-access-subject strong, .pi-access-subject small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-access-subject small { color: var(--pi-secondary); font-family: "SFMono-Regular", "Cascadia Code", ui-monospace, monospace; font-size: 12px; }
+.pi-access-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pi-access-facts > div { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--pi-divider); border-radius: 8px; background: var(--pi-muted); }
+.pi-access-facts span { color: var(--pi-secondary); font-size: 12px; }
+.pi-access-facts strong { overflow-wrap: anywhere; font-size: 14px; }
+.pi-access-evidence { display: grid; gap: 12px; padding-block: 16px; border-block: 1px solid var(--pi-divider); }
+.pi-access-evidence h3, .pi-access-evidence p { margin: 0; }
+.pi-access-evidence h3 { font-size: 15px; }
+.pi-access-evidence p, .pi-access-evidence li { color: var(--pi-secondary); font-size: 13px; }
+.pi-access-evidence ul { display: grid; gap: 5px; margin: 0; padding-left: 19px; }
+.pi-access-permissions { display: grid; gap: 6px; }
+.pi-access-permissions > span { color: var(--pi-secondary); font-size: 12px; }
+.pi-access-permissions code { padding: 7px 9px; border: 1px solid var(--pi-divider); border-radius: 7px; background: var(--pi-muted); overflow-wrap: anywhere; font-size: 12px; }
+.pi-access-readonly { display: flex; align-items: center; gap: 9px; padding: 12px; border: 1px solid var(--pi-divider); border-radius: 8px; color: var(--pi-secondary); background: var(--pi-muted); }
+.pi-access-confirm { display: grid; gap: 8px; margin-top: 16px; padding: 12px; border: 1px solid var(--pi-divider); border-radius: 8px; background: var(--pi-muted); }
+.pi-access-confirm span, .pi-access-confirm p { margin: 0; color: var(--pi-secondary); }
+.pi-access-mobile-card { height: auto; min-height: 92px; align-items: stretch; flex-direction: column; }
+.pi-access-mobile-card > span { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
 .pi-sr-only {
   position: absolute;
   width: 1px;
@@ -1104,6 +1139,13 @@
   .pi-field-rule-list > div > span { grid-column: 1 / -1; grid-row: 2; }
   .pi-impact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pi-domain-grid, .pi-policy-summary { grid-template-columns: 1fr; }
+  .pi-access-health { grid-template-columns: 1fr; }
+  .pi-access-health-heading { padding-right: 0; padding-bottom: 14px; border-right: 0; border-bottom: 1px solid var(--pi-divider); }
+  .pi-access-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 0; }
+  .pi-access-metrics > div:nth-child(4) { border-left: 0; }
+  .pi-access-toolbar { align-items: stretch; }
+  .pi-tabs { width: 100%; overflow-x: auto; }
+  .pi-tabs .pi-button { min-height: 44px; flex: 1 0 auto; }
 }
 
 @media (max-width: 620px) {
@@ -1140,6 +1182,9 @@
   .pi-sso-tabs .pi-button { width: auto; flex: 0 0 auto; }
   .pi-detail-grid, .pi-sso-mapping-row { grid-template-columns: 1fr; }
   .pi-stepper span { align-items: start; flex-direction: column; }
+  .pi-access-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pi-access-metrics > div:nth-child(3), .pi-access-metrics > div:nth-child(5) { border-left: 0; }
+  .pi-access-facts { grid-template-columns: 1fr; }
 }
 
 @keyframes pi-sheet-in { from { opacity: 0; transform: translateY(18px); } }

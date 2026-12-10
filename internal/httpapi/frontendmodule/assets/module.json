@@ -2,11 +2,11 @@
   "schema": "praxis-console-source-module-v1",
   "module_key": "praxis-identity",
   "owner_service": "praxis-identity",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "shell_contract_version": "praxis-console-shell-v1",
-  "frontend_entry": "/praxis/modules/praxis-identity/0.7.0/praxis-identity-module.v0.7.0.js",
-  "content_digest_sha256": "7e4892e2f9c3ee02f7de4e6d1c8114ac291434b11ff0eb32a570505834fdd103",
-  "integrity": "sha256-fkiS4vnD7gL33k5tHIEUrCkUNLEf8OsypXBQWDT90QM=",
+  "frontend_entry": "/praxis/modules/praxis-identity/0.8.0/praxis-identity-module.v0.8.0.js",
+  "content_digest_sha256": "f221829bacbda9e021cfc9e5fc4408d0d82edaea0f814128c2e35eb277db37fd",
+  "integrity": "sha256-8iGCm6y9qeAhz8nl/EQI0Ngu2uoPgUEowuNesnfbN/0=",
   "routes": [
     {
       "path": "/identity/workload-keys",
@@ -48,6 +48,13 @@
       "export": "mountPraxisIdentitySSOModule",
       "required_capabilities": [
         "auth.providers.manage_list"
+      ]
+    },
+    {
+      "path": "/access-policies",
+      "export": "mountPraxisIdentityAccessPoliciesModule",
+      "required_capabilities": [
+        "identity.access_reviews.list"
       ]
     }
   ],
@@ -134,6 +141,20 @@
       },
       "required_capabilities": [
         "auth.providers.manage_list"
+      ]
+    },
+    {
+      "group": "security",
+      "key": "access-policies",
+      "route": "/access-policies",
+      "icon": "lock-keyhole",
+      "labels": {
+        "en-US": "Access governance",
+        "zh-CN": "访问治理",
+        "ja-JP": "アクセスガバナンス"
+      },
+      "required_capabilities": [
+        "identity.access_reviews.list"
       ]
     }
   ],

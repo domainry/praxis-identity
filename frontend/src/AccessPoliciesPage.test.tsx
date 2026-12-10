@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { AccessPoliciesPage } from "./AccessPoliciesPage";
+import { accessPolicyPermissions } from "./access-policy-api";
+import type { PraxisIdentityHost } from "./contracts";
+
+describe("AccessPoliciesPage", () => {
+  it("loads through the owner broker and keeps decisions behind exact capability", async () => {
+    const paths: string[] = [];
+    const host: PraxisIdentityHost = {
+      locale: "zh-CN",
+      hasCapability: (capability) => capability === accessPolicyPermissions.reports || capability === accessPolicyPermissions.reviews,
+      request: async (input) => {
+        paths.push(input.path);
+        if (input.path.endsWith("/report")) return json({ orphan_permissions: [], roles_without_members: [], expired_entitlements: [], unbound_assignments: [], authorization_drift: [] });
+        return json({ items: [{ review_id: "review-1", period_start: "2026-12-01T00:00:00Z", period_end: "2026-12-08T00:00:00Z", due_at: "2026-12-15T00:00:00Z", status: "open", created_at: "2026-12-08T00:00:00Z", updated_at: "2026-12-08T00:00:00Z", items: [{ review_item_id: "item-1", review_id: "review-1", user_id: "user-1", role_id: "role-1", role_key: "admin", risk_level: "privileged", priority: "critical", status: "pending", version: 1 }] }], total: 1 });
+      },
+    };
+    render(<AccessPoliciesPage host={host} />);
+    await waitFor(() => assert.ok(screen.getAllByText("user-1").length > 0));
+    assert.deepEqual(paths.sort(), ["/praxis/management/access-policy/report", "/praxis/management/access-policy/reviews?status=open"].sort());
+    assert.equal((screen.getByRole("button", { name: "发起访问评审" }) as HTMLButtonElement).disabled, true);
+    fireEvent.click(screen.getByRole("button", { name: "访问评审项: user-1" }));
+    assert.ok(screen.getByText("你可以查看此项，但无权提交决定。"));
+    assert.equal(document.body.textContent?.includes("tenant-"), false);
+  });
+
+  it("does not call the broker without report or review-list capability", async () => {
+    let requests = 0;
+    const host: PraxisIdentityHost = { locale: "ja-JP", hasCapability: () => false, request: async () => { requests += 1; throw new Error("unexpected request"); } };
+    render(<AccessPoliciesPage host={host} />);
+    await waitFor(() => assert.ok(screen.getByText("アクセスガバナンスを利用できません")));
+    assert.equal(requests, 0);
+  });
+});
+
+function json(value: unknown): Response { return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } }); }

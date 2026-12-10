@@ -291,6 +291,9 @@ func Run(ctx context.Context, config Config) error {
 	ssoManagementRoutes := identityhttp.SSOManagementAlias(handler, config.ManagementOrigins)
 	root.Handle(identityhttp.SSOManagementBasePath, ssoManagementRoutes)
 	root.Handle(identityhttp.SSOManagementBasePath+"/", ssoManagementRoutes)
+	accessPolicyManagementRoutes := identityhttp.AccessPolicyManagementAlias(handler)
+	root.Handle(identityhttp.AccessPolicyManagementBasePath, accessPolicyManagementRoutes)
+	root.Handle(identityhttp.AccessPolicyManagementBasePath+"/", accessPolicyManagementRoutes)
 	root.Handle(identityhttp.OrganizationUnitManagementBasePath, identityhttp.OrganizationUnitManagementAlias(handler))
 	root.Handle("/", handler)
 	server := &http.Server{
