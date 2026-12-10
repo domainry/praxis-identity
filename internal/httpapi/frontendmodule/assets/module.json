@@ -2,11 +2,11 @@
   "schema": "praxis-console-source-module-v1",
   "module_key": "praxis-identity",
   "owner_service": "praxis-identity",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "shell_contract_version": "praxis-console-shell-v1",
-  "frontend_entry": "/praxis/modules/praxis-identity/0.6.0/praxis-identity-module.v0.6.0.js",
-  "content_digest_sha256": "4cfabc10b9c7e9ba921d1ab4776459c23ff8f24ea5a7de6b70e285d05442bb8e",
-  "integrity": "sha256-TPq8ELnH6bqSHRq0d2RZwj/48k6lp95rcOKF0FRCu44=",
+  "frontend_entry": "/praxis/modules/praxis-identity/0.7.0/praxis-identity-module.v0.7.0.js",
+  "content_digest_sha256": "7e4892e2f9c3ee02f7de4e6d1c8114ac291434b11ff0eb32a570505834fdd103",
+  "integrity": "sha256-fkiS4vnD7gL33k5tHIEUrCkUNLEf8OsypXBQWDT90QM=",
   "routes": [
     {
       "path": "/identity/workload-keys",
@@ -41,6 +41,13 @@
       "export": "mountPraxisIdentityServiceAccountsModule",
       "required_capabilities": [
         "identity.users.search"
+      ]
+    },
+    {
+      "path": "/sso",
+      "export": "mountPraxisIdentitySSOModule",
+      "required_capabilities": [
+        "auth.providers.manage_list"
       ]
     }
   ],
@@ -113,6 +120,20 @@
       },
       "required_capabilities": [
         "identity.users.search"
+      ]
+    },
+    {
+      "group": "identity",
+      "key": "sso",
+      "route": "/sso",
+      "icon": "fingerprint",
+      "labels": {
+        "en-US": "Single sign-on",
+        "zh-CN": "单点登录",
+        "ja-JP": "シングルサインオン"
+      },
+      "required_capabilities": [
+        "auth.providers.manage_list"
       ]
     }
   ],

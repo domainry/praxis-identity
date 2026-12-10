@@ -5,10 +5,11 @@ import { MembersPage } from "./MembersPage";
 import { OrganizationsPage } from "./OrganizationsPage";
 import { RolesPage } from "./RolesPage";
 import { ServiceAccountsPage } from "./ServiceAccountsPage";
+import { SSOPage } from "./SSOPage";
 import { WorkloadKeysPage } from "./WorkloadKeysPage";
 import { assertHost, type MountedPraxisIdentityModule, type PraxisIdentityHost } from "./contracts";
 
-const styleMarker = "praxis-identity-module-v0.6.0";
+const styleMarker = "praxis-identity-module-v0.7.0";
 let mountCount = 0;
 
 type SourceModuleMount = (container: HTMLElement, host: PraxisIdentityHost) => MountedPraxisIdentityModule;
@@ -48,6 +49,10 @@ export function mountPraxisIdentityServiceAccountsModule(container: HTMLElement,
   return mountPage(container, host, <ServiceAccountsPage host={host} />);
 }
 
+export function mountPraxisIdentitySSOModule(container: HTMLElement, host: PraxisIdentityHost): MountedPraxisIdentityModule {
+  return mountPage(container, host, <SSOPage host={host} />);
+}
+
 function mountPage(container: HTMLElement, host: PraxisIdentityHost, page: React.ReactNode): MountedPraxisIdentityModule {
   if (!(container instanceof HTMLElement)) throw new TypeError("Praxis Identity mount container is invalid");
   assertHost(host);
@@ -78,8 +83,8 @@ function ensureStyles(): void {
 window.__PRAXIS_CONSOLE_SOURCE_MODULE_REGISTRY_V1__?.register({
   moduleKey: "praxis-identity",
   ownerService: "praxis-identity",
-  version: "0.6.0",
-  exports: { mountPraxisIdentityModule, mountPraxisIdentityOrganizationsModule, mountPraxisIdentityMembersModule, mountPraxisIdentityRolesModule, mountPraxisIdentityServiceAccountsModule },
+  version: "0.7.0",
+  exports: { mountPraxisIdentityModule, mountPraxisIdentityOrganizationsModule, mountPraxisIdentityMembersModule, mountPraxisIdentityRolesModule, mountPraxisIdentityServiceAccountsModule, mountPraxisIdentitySSOModule },
 });
 
 export type { MountedPraxisIdentityModule, PraxisIdentityHost } from "./contracts";

@@ -15,13 +15,13 @@ import (
 )
 
 const (
-	ModuleBasePath = "/praxis/modules/praxis-identity/0.6.0"
+	ModuleBasePath = "/praxis/modules/praxis-identity/0.7.0"
 	manifestPath   = ModuleBasePath + "/module.json"
-	assetName      = "praxis-identity-module.v0.6.0.js"
+	assetName      = "praxis-identity-module.v0.7.0.js"
 	assetPath      = ModuleBasePath + "/" + assetName
 )
 
-//go:embed assets/module.json assets/praxis-identity-module.v0.6.0.js
+//go:embed assets/module.json assets/praxis-identity-module.v0.7.0.js
 var distribution embed.FS
 
 type descriptor struct {
@@ -109,9 +109,10 @@ func validateDescriptor(value descriptor, asset []byte) error {
 	memberReadCapability := []string{"identity.users.search"}
 	roleReadCapability := []string{"identity.roles.search"}
 	serviceAccountReadCapability := []string{"identity.users.search"}
+	ssoReadCapability := []string{"auth.providers.manage_list"}
 	if value.Schema != "praxis-console-source-module-v1" || value.ModuleKey != "praxis-identity" || value.OwnerService != "praxis-identity" ||
-		value.Version != "0.6.0" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
-		value.MinimumConsoleVersion != "0.1.0" || len(value.Routes) != 5 || value.Routes[0].Path != "/identity/workload-keys" ||
+		value.Version != "0.7.0" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
+		value.MinimumConsoleVersion != "0.1.0" || len(value.Routes) != 6 || value.Routes[0].Path != "/identity/workload-keys" ||
 		value.Routes[0].Export != "mountPraxisIdentityModule" || !exactStrings(value.Routes[0].RequiredCapabilities, readCapability) ||
 		value.Routes[1].Path != "/organizations" || value.Routes[1].Export != "mountPraxisIdentityOrganizationsModule" ||
 		!exactStrings(value.Routes[1].RequiredCapabilities, organizationReadCapability) ||
@@ -120,7 +121,9 @@ func validateDescriptor(value descriptor, asset []byte) error {
 		value.Routes[3].Path != "/roles" || value.Routes[3].Export != "mountPraxisIdentityRolesModule" ||
 		!exactStrings(value.Routes[3].RequiredCapabilities, roleReadCapability) ||
 		value.Routes[4].Path != "/service-accounts" || value.Routes[4].Export != "mountPraxisIdentityServiceAccountsModule" ||
-		!exactStrings(value.Routes[4].RequiredCapabilities, serviceAccountReadCapability) || len(value.Navigation) != 5 ||
+		!exactStrings(value.Routes[4].RequiredCapabilities, serviceAccountReadCapability) ||
+		value.Routes[5].Path != "/sso" || value.Routes[5].Export != "mountPraxisIdentitySSOModule" ||
+		!exactStrings(value.Routes[5].RequiredCapabilities, ssoReadCapability) || len(value.Navigation) != 6 ||
 		value.Navigation[0].Group != "identity" || value.Navigation[0].Key != "workload-keys" ||
 		value.Navigation[0].Route != "/identity/workload-keys" || value.Navigation[0].Icon != "key-round" ||
 		!exactLabels(value.Navigation[0].Labels, map[string]string{"en-US": "Workload keys", "zh-CN": "工作负载密钥", "ja-JP": "ワークロードキー"}) ||
@@ -136,7 +139,10 @@ func validateDescriptor(value descriptor, asset []byte) error {
 		!exactStrings(value.Navigation[3].RequiredCapabilities, roleReadCapability) || value.Navigation[4].Group != "identity" ||
 		value.Navigation[4].Key != "service-accounts" || value.Navigation[4].Route != "/service-accounts" || value.Navigation[4].Icon != "bot" ||
 		!exactLabels(value.Navigation[4].Labels, map[string]string{"en-US": "Service accounts", "zh-CN": "服务账号", "ja-JP": "サービスアカウント"}) ||
-		!exactStrings(value.Navigation[4].RequiredCapabilities, serviceAccountReadCapability) ||
+		!exactStrings(value.Navigation[4].RequiredCapabilities, serviceAccountReadCapability) || value.Navigation[5].Group != "identity" ||
+		value.Navigation[5].Key != "sso" || value.Navigation[5].Route != "/sso" || value.Navigation[5].Icon != "fingerprint" ||
+		!exactLabels(value.Navigation[5].Labels, map[string]string{"en-US": "Single sign-on", "zh-CN": "单点登录", "ja-JP": "シングルサインオン"}) ||
+		!exactStrings(value.Navigation[5].RequiredCapabilities, ssoReadCapability) ||
 		len(value.APIBindings) != 1 || value.APIBindings[0].Audience != "praxis-identity" ||
 		!exactStrings(value.APIBindings[0].PathPrefixes, []string{"/praxis/management/"}) ||
 		!exactStrings(value.APIBindings[0].Methods, []string{"GET", "POST", "PATCH", "PUT", "DELETE"}) || value.APIBindings[0].BrowserSessionPath != "/api/identity/v1/auth" ||

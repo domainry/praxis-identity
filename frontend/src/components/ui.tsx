@@ -14,6 +14,10 @@ export function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInpu
   return <input className={`pi-input ${className}`} {...props} />;
 }
 
+export function Checkbox({ className = "", ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  return <input type="checkbox" className={`pi-checkbox ${className}`} {...props} />;
+}
+
 export function Select({ className = "", ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return <select className={`pi-select ${className}`} {...props} />;
 }

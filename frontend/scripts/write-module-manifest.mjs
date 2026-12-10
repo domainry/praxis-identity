@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(root, "../internal/httpapi/frontendmodule/assets");
-const entry = "praxis-identity-module.v0.6.0.js";
-const moduleBasePath = "/praxis/modules/praxis-identity/0.6.0";
+const entry = "praxis-identity-module.v0.7.0.js";
+const moduleBasePath = "/praxis/modules/praxis-identity/0.7.0";
 const assetPath = resolve(output, entry);
 const generated = (await readFile(assetPath)).toString("utf8");
 const source = generated.replace(/[\t ]+$/gm, "");
@@ -35,7 +35,7 @@ const descriptor = {
   schema: "praxis-console-source-module-v1",
   module_key: "praxis-identity",
   owner_service: "praxis-identity",
-  version: "0.6.0",
+  version: "0.7.0",
   shell_contract_version: "praxis-console-shell-v1",
   frontend_entry: `${moduleBasePath}/${entry}`,
   content_digest_sha256: digest,
@@ -65,6 +65,11 @@ const descriptor = {
       path: "/service-accounts",
       export: "mountPraxisIdentityServiceAccountsModule",
       required_capabilities: ["identity.users.search"]
+    },
+    {
+      path: "/sso",
+      export: "mountPraxisIdentitySSOModule",
+      required_capabilities: ["auth.providers.manage_list"]
     }
   ],
   navigation: [
@@ -127,6 +132,18 @@ const descriptor = {
         "ja-JP": "サービスアカウント"
       },
       required_capabilities: ["identity.users.search"]
+    },
+    {
+      group: "identity",
+      key: "sso",
+      route: "/sso",
+      icon: "fingerprint",
+      labels: {
+        "en-US": "Single sign-on",
+        "zh-CN": "单点登录",
+        "ja-JP": "シングルサインオン"
+      },
+      required_capabilities: ["auth.providers.manage_list"]
     }
   ],
   api_bindings: [{

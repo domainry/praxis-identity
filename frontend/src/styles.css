@@ -1006,6 +1006,56 @@
 
 .pi-mobile-card small { color: var(--pi-secondary); }
 
+.pi-sso-page { max-width: 1440px; }
+.pi-sso-tabs { display: flex; gap: 8px; margin: 22px 0 0; border-bottom: 1px solid var(--pi-divider); }
+.pi-sso-tabs .pi-button { min-height: 42px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--pi-secondary); }
+.pi-sso-tabs .pi-button[aria-selected="true"] { border-bottom-color: var(--pi-text); color: var(--pi-text); background: transparent; }
+.pi-sso-workspace { min-height: 420px; border-top: 0; border-radius: 0 0 10px 10px; }
+.pi-sso-section-heading { display: flex; align-items: start; justify-content: space-between; gap: 24px; padding: 20px 22px; border-bottom: 1px solid var(--pi-divider); }
+.pi-sso-section-heading h2, .pi-sso-section-heading p { margin: 0; }
+.pi-sso-section-heading h2 { font-size: 17px; }
+.pi-sso-section-heading p { max-width: 680px; margin-top: 5px; color: var(--pi-secondary); font-size: 13px; }
+.pi-provider-name { display: flex; align-items: center; gap: 10px; }
+.pi-provider-name i { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid var(--pi-divider); border-radius: 8px; background: var(--pi-muted); }
+.pi-provider-name strong, .pi-provider-name small { display: block; }
+.pi-provider-name small { margin-top: 2px; color: var(--pi-secondary); }
+.pi-sso-url { display: block; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-domain-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 20px 22px; }
+.pi-domain-card { padding: 16px; border: 1px solid var(--pi-divider); border-radius: 10px; background: var(--pi-surface); }
+.pi-domain-card header, .pi-domain-card header > span { display: flex; align-items: center; gap: 8px; }
+.pi-domain-card header { justify-content: space-between; }
+.pi-domain-card dl { display: grid; gap: 10px; margin: 16px 0; }
+.pi-domain-card dl > div, .pi-detail-grid > div { min-width: 0; }
+.pi-domain-card dt, .pi-detail-grid dt { margin-bottom: 4px; color: var(--pi-secondary); font-size: 12px; }
+.pi-domain-card dd, .pi-detail-grid dd { margin: 0; overflow-wrap: anywhere; }
+.pi-policy-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 20px 22px; }
+.pi-policy-summary article { display: flex; align-items: start; gap: 12px; min-height: 132px; padding: 18px; border: 1px solid var(--pi-divider); border-radius: 10px; background: var(--pi-surface); }
+.pi-policy-summary article > svg { flex: none; padding: 8px; box-sizing: content-box; border-radius: 9px; background: var(--pi-muted); }
+.pi-policy-summary span, .pi-policy-summary strong, .pi-policy-summary small { display: block; }
+.pi-policy-summary strong { margin: 8px 0 5px; font-size: 22px; }
+.pi-policy-summary small { color: var(--pi-secondary); line-height: 1.45; }
+.pi-sso-drawer { display: grid; gap: 22px; }
+.pi-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.pi-detail-section { padding-top: 18px; border-top: 1px solid var(--pi-divider); }
+.pi-detail-section h3 { margin: 0 0 12px; font-size: 14px; }
+.pi-check-list, .pi-mapping-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.pi-check-list li { display: flex; align-items: center; gap: 8px; color: var(--pi-danger); }
+.pi-check-list li[data-ok="true"] { color: var(--pi-success); }
+.pi-mapping-list code { padding: 9px 10px; border: 1px solid var(--pi-divider); border-radius: 7px; background: var(--pi-muted); overflow-wrap: anywhere; }
+.pi-stepper { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 20px; }
+.pi-stepper span { display: flex; align-items: center; gap: 8px; padding: 10px; border-bottom: 2px solid var(--pi-divider); color: var(--pi-secondary); }
+.pi-stepper span[data-active="true"], .pi-stepper span[data-complete="true"] { border-bottom-color: var(--pi-text); color: var(--pi-text); }
+.pi-stepper i { display: grid; width: 24px; height: 24px; place-items: center; border: 1px solid var(--pi-divider); border-radius: 50%; font-style: normal; font-size: 12px; }
+.pi-sso-access-step { display: grid; gap: 16px; }
+.pi-toggle-card { display: flex; align-items: start; gap: 12px; padding: 14px; border: 1px solid var(--pi-divider); border-radius: 9px; background: var(--pi-surface); cursor: pointer; }
+.pi-checkbox { width: 18px; height: 18px; flex: none; accent-color: var(--pi-text); }
+.pi-toggle-card strong, .pi-toggle-card small { display: block; }
+.pi-toggle-card small { margin-top: 4px; color: var(--pi-secondary); line-height: 1.45; }
+.pi-structured-list { padding: 14px; border: 1px solid var(--pi-divider); border-radius: 9px; }
+.pi-sso-mapping-row { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 10px; margin-top: 10px; }
+.pi-warning { display: flex; gap: 9px; margin: 0; padding: 12px; border: 1px solid color-mix(in srgb, var(--pi-warning) 40%, var(--pi-divider)); border-radius: 8px; color: var(--pi-secondary); background: color-mix(in srgb, var(--pi-warning) 8%, var(--pi-surface)); }
+.pi-muted { color: var(--pi-secondary); }
+
 .pi-sr-only {
   position: absolute;
   width: 1px;
@@ -1053,6 +1103,7 @@
   .pi-field-rule-list > div { grid-template-columns: minmax(0, 1fr) auto auto; }
   .pi-field-rule-list > div > span { grid-column: 1 / -1; grid-row: 2; }
   .pi-impact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pi-domain-grid, .pi-policy-summary { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 620px) {
@@ -1083,6 +1134,12 @@
   .pi-role-editor-grid .pi-field:nth-child(3), .pi-role-editor-grid .pi-field:last-child { grid-column: auto; }
   .pi-policy-section > header, .pi-role-impact-preview > header { align-items: stretch; flex-direction: column; }
   .pi-policy-section > header .pi-button, .pi-role-impact-preview > header .pi-button { width: 100%; }
+  .pi-sso-section-heading { flex-direction: column; }
+  .pi-sso-section-heading .pi-button { width: 100%; }
+  .pi-sso-tabs { overflow-x: auto; }
+  .pi-sso-tabs .pi-button { width: auto; flex: 0 0 auto; }
+  .pi-detail-grid, .pi-sso-mapping-row { grid-template-columns: 1fr; }
+  .pi-stepper span { align-items: start; flex-direction: column; }
 }
 
 @keyframes pi-sheet-in { from { opacity: 0; transform: translateY(18px); } }

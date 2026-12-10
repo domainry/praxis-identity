@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { PraxisIdentityHost } from "./contracts";
+import { parseEnterpriseDomain, parseLoginPolicy, parseProvider, SSOClient } from "./sso-api";
+
+const provider = {
+  key: "corporate_oidc",
+  label: "Corporate OIDC",
+  type: "oidc",
+  enabled: true,
+  issuer: "https://id.example.com",
+  auth_url: "https://id.example.com/oauth2/authorize",
+  token_url: "https://id.example.com/oauth2/token",
+  userinfo_url: "https://id.example.com/oauth2/userinfo",
+  client_id: "praxis-console",
+  client_secret_configured: true,
+  redirect_url: "https://console.example.com/auth/callback",
+  scope: "openid profile email",
+  auto_create_users: false,
+  default_role_key: "",
+  role_mappings: [],
+  configured_from: "tenant_store",
+};
+
+describe("SSO browser boundary", () => {
+  it("accepts the safe provider projection and rejects credential or tenant fields", () => {
+    assert.equal(parseProvider(provider).secretConfigured, true);
+    assert.throws(() => parseProvider({ ...provider, client_secret: "must-not-leak" }), /invalid_response/);
+    assert.throws(() => parseProvider({ ...provider, tenant_id: "other-tenant" }), /invalid_response/);
+    assert.throws(() => parseProvider({ ...provider, label: "<script>alert(1)</script>" }), /invalid_response/);
+  });
+
+  it("rejects additive secret fields in policy and domain responses", () => {
+    assert.equal(parseLoginPolicy({ local_password_enabled: true, require_mfa_when_enrolled: false, revision: 2 }).revision, 2);
+    assert.throws(() => parseLoginPolicy({ local_password_enabled: true, require_mfa_when_enrolled: false, revision: 2, token: "secret" }), /invalid_response/);
+    const domain = { domain_id: "domain-1", domain: "example.com", status: "pending", dns_record_name: "_domainry.example.com", dns_record_value: "challenge", revision: 1, updated_at: "2026-12-10T00:00:00Z" };
+    assert.equal(parseEnterpriseDomain(domain).domain, "example.com");
+    assert.throws(() => parseEnterpriseDomain({ ...domain, tenant_id: "other-tenant" }), /invalid_response/);
+  });
+
+  it("uses the fixed service audience and never accepts tenant identity from the page", async () => {
+    let captured: Parameters<PraxisIdentityHost["request"]>[0] | undefined;
+    const client = new SSOClient(host(async (input) => {
+      captured = input;
+      return jsonResponse({ provider, setup_check: { provider: "corporate_oidc", status: "configured", enabled: true, checks: [], next_steps: [] }, effective: true });
+    }));
+    await client.saveProvider({
+      key: "corporate_oidc", label: "Corporate OIDC", type: "oidc", issuer: "https://id.example.com",
+      authorizationURL: "https://id.example.com/oauth2/authorize", tokenURL: "https://id.example.com/oauth2/token",
+      userInfoURL: "https://id.example.com/oauth2/userinfo", clientID: "praxis-console", secret: "replacement-secret",
+      redirectURL: "https://console.example.com/auth/callback", scope: "openid profile email", autoCreateUsers: false, roleMappings: [],
+    });
+    assert.equal(captured?.audience, "praxis-identity");
+    assert.equal(captured?.path, "/praxis/management/sso/providers/corporate_oidc");
+    const body = JSON.parse(String(captured?.init?.body)) as Record<string, unknown>;
+    assert.equal("tenant_id" in body, false);
+    assert.equal("user_id" in body, false);
+    assert.equal(body.client_secret, "replacement-secret");
+    assert.match((captured?.init?.headers as Headers).get("Idempotency-Key") ?? "", /^praxis-identity_sso_/);
+  });
+});
+
+function host(request: PraxisIdentityHost["request"]): PraxisIdentityHost {
+  return { locale: "en-US", hasCapability: () => true, request };
+}
+
+function jsonResponse(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+}
