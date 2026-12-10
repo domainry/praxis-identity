@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -107,9 +108,18 @@ type workloadKeyResponse struct {
 	AuthorizationRevision string              `json:"authorization_revision"`
 	Permissions           []domain.Permission `json:"permissions"`
 	Status                string              `json:"status"`
+	Revision              int64               `json:"revision"`
 	ExpiresAtMillis       *int64              `json:"expires_at_ms,omitempty"`
 	CreatedAtMillis       int64               `json:"created_at_ms"`
 	UpdatedAtMillis       int64               `json:"updated_at_ms"`
+}
+
+type workloadKeyRevocationResponse struct {
+	ApplicationKey  string `json:"application_key"`
+	KeyID           string `json:"key_id"`
+	Status          string `json:"status"`
+	Revision        int64  `json:"revision"`
+	UpdatedAtMillis int64  `json:"updated_at_ms"`
 }
 
 type workloadKeyPageResponse struct {
@@ -190,9 +200,10 @@ func (routes *ManagementRoutes) create(response http.ResponseWriter, request *ht
 	if input.ExpiresAtMillis != nil {
 		key.ExpiresAt = time.UnixMilli(*input.ExpiresAtMillis).UTC()
 	}
-	stored, err := handlers.CreateManagedWorkloadKey(request.Context(), routes.persistence, handlers.CreateManagedWorkloadKeyInput{
+	stored, replayed, err := handlers.CreateManagedWorkloadKey(request.Context(), routes.persistence, handlers.CreateManagedWorkloadKeyInput{
 		Key: key, SourceKeyID: input.SourceKeyID, ActorID: "human:" + principal.UserID,
-		Reason: input.Reason, IdempotencyKey: request.Header.Get("Idempotency-Key"), Now: routes.now(),
+		AuthorizationRevision: principal.AuthorizationRevision,
+		Reason:                input.Reason, IdempotencyKey: request.Header.Get("Idempotency-Key"), Now: routes.now(),
 	})
 	if err != nil {
 		writeManagementDomainError(response, err)
@@ -203,7 +214,11 @@ func (routes *ManagementRoutes) create(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusInternalServerError, "internal_error")
 		return
 	}
-	writeJSON(response, http.StatusCreated, value)
+	status := http.StatusCreated
+	if replayed {
+		status = http.StatusOK
+	}
+	writeVersionedManagementJSON(response, status, value, stored.Revision, replayed)
 }
 
 type revokeWorkloadKeyRequest struct {
@@ -224,16 +239,58 @@ func (routes *ManagementRoutes) revoke(response http.ResponseWriter, request *ht
 	if !routes.decodeManagementInput(response, request, &input) {
 		return
 	}
-	err := handlers.RevokeWorkloadKey(request.Context(), routes.persistence, handlers.RevokeWorkloadKeyInput{
+	expectedRevision, err := expectedWorkloadKeyRevision(request)
+	if err != nil {
+		writeError(response, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	stored, replayed, err := handlers.RevokeWorkloadKey(request.Context(), routes.persistence, handlers.RevokeWorkloadKeyInput{
 		TenantID: principal.TenantID, ApplicationKey: request.PathValue("applicationKey"), KeyID: request.PathValue("keyID"),
-		ActorID: "human:" + principal.UserID, Reason: input.Reason,
-		IdempotencyKey: request.Header.Get("Idempotency-Key"), Now: routes.now(),
+		ActorID: "human:" + principal.UserID, AuthorizationRevision: principal.AuthorizationRevision, Reason: input.Reason,
+		IdempotencyKey: request.Header.Get("Idempotency-Key"), ExpectedRevision: expectedRevision, Now: routes.now(),
 	})
 	if err != nil {
 		writeManagementDomainError(response, err)
 		return
 	}
-	response.WriteHeader(http.StatusNoContent)
+	writeVersionedManagementJSON(response, http.StatusOK, workloadKeyRevocationResponse{
+		ApplicationKey: stored.Key.ApplicationKey, KeyID: stored.Key.KeyID, Status: string(stored.Status),
+		Revision: stored.Revision, UpdatedAtMillis: stored.UpdatedAt.UnixMilli(),
+	}, stored.Revision, replayed)
+}
+
+func expectedWorkloadKeyRevision(request *http.Request) (int64, error) {
+	values := request.Header.Values("If-Match")
+	if len(values) != 1 {
+		return 0, domain.ErrInvalid
+	}
+	raw := strings.TrimSpace(values[0])
+	if len(raw) < 3 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return 0, domain.ErrInvalid
+	}
+	token := raw[1 : len(raw)-1]
+	revision, err := strconv.ParseInt(token, 10, 64)
+	if err != nil || revision < 1 || revision == math.MaxInt64 || strconv.FormatInt(revision, 10) != token {
+		return 0, domain.ErrInvalid
+	}
+	return revision, nil
+}
+
+func workloadKeyRevisionETag(revision int64) string {
+	return `"` + strconv.FormatInt(revision, 10) + `"`
+}
+
+func writeVersionedManagementJSON(response http.ResponseWriter, status int, value any, revision int64, replayed bool) {
+	if revision < 1 {
+		writeError(response, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	response.Header().Set("ETag", workloadKeyRevisionETag(revision))
+	response.Header().Set("Access-Control-Expose-Headers", "ETag, Idempotency-Replayed")
+	if replayed {
+		response.Header().Set("Idempotency-Replayed", "true")
+	}
+	writeJSON(response, status, value)
 }
 
 func managementPrincipal(request *http.Request) (identitysdk.Principal, bool) {
@@ -335,7 +392,7 @@ func managementWorkloadKey(value domain.StoredWorkloadKey) (workloadKeyResponse,
 	result := workloadKeyResponse{
 		ApplicationKey: value.Key.ApplicationKey, SubjectID: value.Key.SubjectID, KeyID: value.Key.KeyID,
 		PublicKeyThumbprint: thumbprint, AuthorizationRevision: value.Key.AuthorizationRevision,
-		Permissions: value.Key.Permissions, Status: string(value.Status),
+		Permissions: value.Key.Permissions, Status: string(value.Status), Revision: value.Revision,
 		CreatedAtMillis: value.CreatedAt.UnixMilli(), UpdatedAtMillis: value.UpdatedAt.UnixMilli(),
 	}
 	if !value.Key.ExpiresAt.IsZero() {

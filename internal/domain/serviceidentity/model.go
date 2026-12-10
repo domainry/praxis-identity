@@ -94,6 +94,7 @@ const (
 type StoredWorkloadKey struct {
 	Key       WorkloadKey
 	Status    WorkloadKeyStatus
+	Revision  int64
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -108,7 +109,7 @@ func (value StoredWorkloadKey) Normalize() StoredWorkloadKey {
 
 func (value StoredWorkloadKey) Validate() error {
 	value = value.Normalize()
-	if value.Key.ValidateStructure() != nil || value.CreatedAt.IsZero() || value.UpdatedAt.Before(value.CreatedAt) {
+	if value.Key.ValidateStructure() != nil || value.Revision < 1 || value.CreatedAt.IsZero() || value.UpdatedAt.Before(value.CreatedAt) {
 		return ErrInvalid
 	}
 	switch value.Status {
@@ -244,6 +245,10 @@ func AuthorizationRevision(value WorkloadKey) (string, error) {
 		_, _ = hash.Write([]byte{0})
 	}
 	return "sar_" + hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func ValidAuthorizationRevision(value string) bool {
+	return authorizationRevisionPattern.MatchString(strings.TrimSpace(value))
 }
 
 type ExchangeAttempt struct {

@@ -100,7 +100,8 @@ func managementEndpointPolicy(
 			CSRF:                   protocol.ManagementCSRFNotApplicableBearerOnly,
 			AllowedQueryParameters: query,
 			Body:                   body, Idempotency: idempotency,
-			RateLimit: protocol.ManagementRateLimitPolicy{MaximumRequests: maximumRequests, WindowSeconds: 60},
+			ExpectedVersionRequired: id == managementPolicyRevoke,
+			RateLimit:               protocol.ManagementRateLimitPolicy{MaximumRequests: maximumRequests, WindowSeconds: 60},
 			Audit: protocol.ManagementAuditPolicy{
 				SuccessEvent: id + ".succeeded", RejectionEvent: "identity.service_workload_key.management.rejected",
 			},

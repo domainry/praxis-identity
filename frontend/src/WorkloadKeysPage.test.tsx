@@ -22,6 +22,7 @@ describe("WorkloadKeysPage", () => {
         authorization_revision: "revision-1",
         permissions: [],
         status: "active",
+        revision: 1,
         created_at_ms: 1_796_727_600_000,
         updated_at_ms: 1_796_727_600_000,
       }],

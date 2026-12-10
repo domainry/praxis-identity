@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(root, "../internal/httpapi/frontendmodule/assets");
-const entry = "praxis-identity-module.v0.1.0.js";
-const moduleBasePath = "/praxis/modules/praxis-identity/0.1.0";
+const entry = "praxis-identity-module.v0.2.0.js";
+const moduleBasePath = "/praxis/modules/praxis-identity/0.2.0";
 const bytes = await readFile(resolve(output, entry));
 const source = bytes.toString("utf8");
 for (const forbidden of [
@@ -32,7 +32,7 @@ const descriptor = {
   schema: "praxis-console-source-module-v1",
   module_key: "praxis-identity",
   owner_service: "praxis-identity",
-  version: "0.1.0",
+  version: "0.2.0",
   shell_contract_version: "praxis-console-shell-v1",
   frontend_entry: `${moduleBasePath}/${entry}`,
   content_digest_sha256: digest,
@@ -57,7 +57,8 @@ const descriptor = {
   api_bindings: [{
     audience: "praxis-identity",
     path_prefixes: ["/praxis/management/"],
-    methods: ["GET", "POST"]
+    methods: ["GET", "POST"],
+    browser_session_path: "/api/identity/v1/auth"
   }],
   locales: ["en-US", "zh-CN", "ja-JP"],
   minimum_console_version: "0.1.0"

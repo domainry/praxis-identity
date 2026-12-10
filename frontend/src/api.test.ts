@@ -11,6 +11,7 @@ const responseKey = {
   authorization_revision: "revision-2",
   permissions: [{ audience: "praxis-secret", grant: { resource: "secret_value", action: "use" } }],
   status: "active",
+  revision: 1,
   created_at_ms: 1_796_727_600_000,
   updated_at_ms: 1_796_727_600_000,
 };
@@ -28,6 +29,7 @@ describe("workload key response boundary", () => {
     assert.throws(() => parsePage({ items: Array.from({ length: 51 }, () => responseKey) }), /invalid_response/);
     assert.throws(() => parseWorkloadKey({ ...responseKey, public_key_thumbprint: "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }), /invalid_response/);
     assert.throws(() => parseWorkloadKey({ ...responseKey, authorization_revision: "<script>revision</script>" }), /invalid_response/);
+    assert.throws(() => parseWorkloadKey({ ...responseKey, tenant_id: "tenant-a" }), /invalid_response/);
     assert.throws(() => parseWorkloadKey({
       ...responseKey,
       permissions: [{ audience: "praxis-secret", grant: { resource: "SECRET_VALUE", action: "use" } }],
@@ -38,7 +40,7 @@ describe("workload key response boundary", () => {
     let captured: Parameters<PraxisIdentityHost["request"]>[0] | undefined;
     const request = async (input: Parameters<PraxisIdentityHost["request"]>[0]) => {
       captured = input;
-      return new Response(JSON.stringify(responseKey), { status: 201, headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify(responseKey), { status: 201, headers: { "Content-Type": "application/json", ETag: `"1"` } });
     };
     const host: PraxisIdentityHost = { locale: "en-US", hasCapability: () => true, request };
     const client = new WorkloadKeyClient(host);
@@ -64,5 +66,23 @@ describe("workload key response boundary", () => {
     assert.equal("tenant_id" in body, false);
     assert.equal("subject_id" in body, false);
     assert.equal("permissions" in body, false);
+  });
+
+  it("revokes with strong If-Match and validates the returned revision", async () => {
+    let captured: Parameters<PraxisIdentityHost["request"]>[0] | undefined;
+    const request = async (input: Parameters<PraxisIdentityHost["request"]>[0]) => {
+      captured = input;
+      return new Response(JSON.stringify({
+        application_key: "praxis-llm-gateway", key_id: "key-2", status: "revoked", revision: 2, updated_at_ms: 1_796_727_700_000,
+      }), { status: 200, headers: { "Content-Type": "application/json", ETag: `"2"` } });
+    };
+    const client = new WorkloadKeyClient({ locale: "en-US", hasCapability: () => true, request });
+    await client.revoke({
+      applicationKey: "praxis-llm-gateway", keyId: "key-2", expectedRevision: 1,
+      reason: "Routine workload key rotation", idempotencyKey: "revoke:12345678",
+    });
+    const headers = new Headers(captured?.init?.headers);
+    assert.equal(headers.get("If-Match"), `"1"`);
+    assert.equal(String(captured?.init?.body).includes("expected_revision"), false);
   });
 });

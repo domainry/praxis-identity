@@ -71,6 +71,9 @@ func TestManagementEndpointPoliciesExecuteFormalSecurityContract(t *testing.T) {
 			(!policy.CORS.RequireOrigin || policy.Idempotency != protocol.ManagementIdempotencyRequired || !policy.Assurance.ReauthorizationRequired) {
 			t.Fatalf("incomplete mutation policy: %#v", policy)
 		}
+		if policy.ExpectedVersionRequired != (policy.ID == managementPolicyRevoke) {
+			t.Fatalf("policy=%s expected_version_required=%t", policy.ID, policy.ExpectedVersionRequired)
+		}
 	}
 	create := policies[1]
 	foundReason, foundPublicKey, foundConfirmation := false, false, false
@@ -90,7 +93,7 @@ func (stub *managementPersistenceStub) RegisterWorkloadKey(_ context.Context, ke
 	return nil
 }
 
-func (stub *managementPersistenceStub) CreateManagedWorkloadKey(_ context.Context, input handlers.CreateManagedWorkloadKeyInput) (domain.StoredWorkloadKey, error) {
+func (stub *managementPersistenceStub) CreateManagedWorkloadKey(_ context.Context, input handlers.CreateManagedWorkloadKeyInput) (domain.StoredWorkloadKey, bool, error) {
 	sourcePublicKey := append(ed25519.PublicKey(nil), input.Key.PublicKey...)
 	sourcePublicKey[0] ^= 0xff
 	source := domain.WorkloadKey{
@@ -100,11 +103,11 @@ func (stub *managementPersistenceStub) CreateManagedWorkloadKey(_ context.Contex
 	}
 	rotated, err := domain.RotateWorkloadKey(source, input.Key.KeyID, input.Key.PublicKey, input.Key.ExpiresAt, input.Now)
 	if err != nil {
-		return domain.StoredWorkloadKey{}, err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	stub.registered = append(stub.registered, rotated)
 	stub.reasons = append(stub.reasons, input.Reason)
-	return domain.StoredWorkloadKey{Key: rotated, Status: domain.WorkloadKeyActive, CreatedAt: input.Now, UpdatedAt: input.Now}, nil
+	return domain.StoredWorkloadKey{Key: rotated, Status: domain.WorkloadKeyActive, Revision: 1, CreatedAt: input.Now, UpdatedAt: input.Now}, false, nil
 }
 
 func (stub *managementPersistenceStub) ListWorkloadKeys(_ context.Context, query handlers.ListWorkloadKeysQuery) ([]domain.StoredWorkloadKey, error) {
@@ -117,9 +120,17 @@ func (stub *managementPersistenceStub) ListWorkloadKeys(_ context.Context, query
 	return result, nil
 }
 
-func (stub *managementPersistenceStub) RevokeWorkloadKey(_ context.Context, input handlers.RevokeWorkloadKeyInput) error {
+func (stub *managementPersistenceStub) RevokeWorkloadKey(_ context.Context, input handlers.RevokeWorkloadKeyInput) (domain.StoredWorkloadKey, bool, error) {
 	stub.revoked = append(stub.revoked, input)
-	return nil
+	for _, value := range stub.listed {
+		if value.Key.TenantID == input.TenantID && value.Key.ApplicationKey == input.ApplicationKey && value.Key.KeyID == input.KeyID {
+			value.Status = domain.WorkloadKeyRevoked
+			value.Revision = input.ExpectedRevision + 1
+			value.UpdatedAt = input.Now
+			return value, false, nil
+		}
+	}
+	return domain.StoredWorkloadKey{}, false, domain.ErrNotFound
 }
 
 func (stub *managementPersistenceStub) RecordManagementSecurityEvent(_ context.Context, event domain.ManagementSecurityEvent) error {
@@ -158,6 +169,7 @@ func TestManagementRoutesDeriveTenantAndNeverReturnPublicKey(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusCreated || response.Header().Get("Access-Control-Allow-Origin") != "https://console.example.test" ||
+		response.Header().Get("ETag") != `"1"` || response.Header().Get("Access-Control-Expose-Headers") != "ETag, Idempotency-Replayed" ||
 		response.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
 	}
@@ -264,7 +276,7 @@ func TestManagementRoutesListRevokeAndCORSPreflight(t *testing.T) {
 		PublicKey: publicKey, AuthorizationRevision: "revision-a",
 		Permissions: []domain.Permission{{Audience: "praxis-identity", Grant: domain.Grant{Resource: "connection_ticket", Action: "create"}}},
 	}
-	persistence := &managementPersistenceStub{listed: []domain.StoredWorkloadKey{{Key: key, Status: domain.WorkloadKeyActive, CreatedAt: now, UpdatedAt: now}}}
+	persistence := &managementPersistenceStub{listed: []domain.StoredWorkloadKey{{Key: key, Status: domain.WorkloadKeyActive, Revision: 1, CreatedAt: now, UpdatedAt: now}}}
 	handler, _ := newManagementTestHandler(t, persistence, true, false)
 	list := managementRequest(http.MethodGet, "/praxis/management/service-workload-keys?limit=20", nil)
 	list.Header.Del("Content-Type")
@@ -278,10 +290,12 @@ func TestManagementRoutesListRevokeAndCORSPreflight(t *testing.T) {
 
 	revokeBody, _ := json.Marshal(revokeWorkloadKeyRequest{Reason: "key rotation complete", Confirmation: "confirmed"})
 	revoke := managementRequest(http.MethodPost, "/praxis/management/service-workload-keys/praxis-control/key-a/revoke", revokeBody)
+	revoke.Header.Set("If-Match", `"1"`)
 	revokeResponse := httptest.NewRecorder()
 	handler.ServeHTTP(revokeResponse, revoke)
-	if revokeResponse.Code != http.StatusNoContent || len(persistence.revoked) != 1 || persistence.revoked[0].TenantID != "tenant-a" ||
-		persistence.revoked[0].ApplicationKey != "praxis-control" || persistence.revoked[0].Reason != "key rotation complete" {
+	if revokeResponse.Code != http.StatusOK || revokeResponse.Header().Get("ETag") != `"2"` || len(persistence.revoked) != 1 || persistence.revoked[0].TenantID != "tenant-a" ||
+		persistence.revoked[0].ApplicationKey != "praxis-control" || persistence.revoked[0].Reason != "key rotation complete" ||
+		persistence.revoked[0].ExpectedRevision != 1 || !strings.Contains(revokeResponse.Body.String(), `"revision":2`) {
 		t.Fatalf("revoke status=%d values=%+v body=%s", revokeResponse.Code, persistence.revoked, revokeResponse.Body.String())
 	}
 
@@ -301,6 +315,16 @@ func TestManagementRoutesListRevokeAndCORSPreflight(t *testing.T) {
 	if badResponse.Code != http.StatusForbidden {
 		t.Fatalf("bad preflight status=%d body=%s", badResponse.Code, badResponse.Body.String())
 	}
+	revokePreflight := httptest.NewRequest(http.MethodOptions, "/praxis/management/service-workload-keys/praxis-control/key-a/revoke", nil)
+	revokePreflight.Header.Set("Origin", "https://console.example.test")
+	revokePreflight.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	revokePreflight.Header.Set("Access-Control-Request-Headers", "Authorization, Content-Type, Idempotency-Key, If-Match")
+	revokePreflightResponse := httptest.NewRecorder()
+	handler.ServeHTTP(revokePreflightResponse, revokePreflight)
+	if revokePreflightResponse.Code != http.StatusNoContent ||
+		revokePreflightResponse.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, Idempotency-Key, If-Match" {
+		t.Fatalf("revoke preflight status=%d headers=%v", revokePreflightResponse.Code, revokePreflightResponse.Header())
+	}
 	unknownPreflight := httptest.NewRequest(http.MethodOptions, "/praxis/management/service-workload-keys/not-a-route", nil)
 	unknownPreflight.Header.Set("Origin", "https://console.example.test")
 	unknownPreflight.Header.Set("Access-Control-Request-Method", http.MethodPost)
@@ -317,6 +341,42 @@ func TestManagementRoutesListRevokeAndCORSPreflight(t *testing.T) {
 	handler.ServeHTTP(getResponse, getPreflight)
 	if getResponse.Code != http.StatusForbidden {
 		t.Fatalf("overbroad GET preflight status=%d body=%s", getResponse.Code, getResponse.Body.String())
+	}
+}
+
+func TestExpectedWorkloadKeyRevisionRequiresOneCanonicalStrongETag(t *testing.T) {
+	tests := []struct {
+		name   string
+		values []string
+		want   int64
+		valid  bool
+	}{
+		{name: "canonical", values: []string{`"42"`}, want: 42, valid: true},
+		{name: "missing"},
+		{name: "weak", values: []string{`W/"1"`}},
+		{name: "unquoted", values: []string{"1"}},
+		{name: "leading zero", values: []string{`"01"`}},
+		{name: "zero", values: []string{`"0"`}},
+		{name: "maximum", values: []string{`"9223372036854775807"`}},
+		{name: "duplicate", values: []string{`"1"`, `"1"`}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/", nil)
+			for _, value := range test.values {
+				request.Header.Add("If-Match", value)
+			}
+			got, err := expectedWorkloadKeyRevision(request)
+			if test.valid {
+				if err != nil || got != test.want {
+					t.Fatalf("revision=%d error=%v", got, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("accepted revision=%d values=%v", got, test.values)
+			}
+		})
 	}
 }
 

@@ -4,7 +4,7 @@ import styles from "./styles.css?inline";
 import { WorkloadKeysPage } from "./WorkloadKeysPage";
 import { assertHost, type MountedPraxisIdentityModule, type PraxisIdentityHost } from "./contracts";
 
-const styleMarker = "praxis-identity-module-v0.1.0";
+const styleMarker = "praxis-identity-module-v0.2.0";
 let mountCount = 0;
 
 type SourceModuleRegistration = {
@@ -52,7 +52,7 @@ function ensureStyles(): void {
 window.__PRAXIS_CONSOLE_SOURCE_MODULE_REGISTRY_V1__?.register({
   moduleKey: "praxis-identity",
   ownerService: "praxis-identity",
-  version: "0.1.0",
+  version: "0.2.0",
   exports: { mountPraxisIdentityModule },
 });
 

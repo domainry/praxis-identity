@@ -129,21 +129,35 @@ func TestSQLiteWorkloadManagementIsTenantScopedAndRevocationStopsExchange(t *tes
 	if err != nil || len(page) != 1 || page[0].Key.ApplicationKey != "praxis-zeta" {
 		t.Fatalf("cursor page=%+v err=%v", page, err)
 	}
-	if err := handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
+	revoked, replayed, err := handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
 		TenantID: "tenant-a", ApplicationKey: "praxis-alpha", KeyID: "key-a", ActorID: "human:admin",
-		Reason: "security incident 42", IdempotencyKey: "revoke-tenant-a-alpha-key-a", Now: now.Add(time.Second),
-	}); err != nil {
-		t.Fatal(err)
+		AuthorizationRevision: "revision-admin", Reason: "security incident 42", IdempotencyKey: "revoke-tenant-a-alpha-key-a", ExpectedRevision: 1, Now: now.Add(time.Second),
+	})
+	if err != nil || replayed || revoked.Status != domain.WorkloadKeyRevoked || revoked.Revision != 2 {
+		t.Fatalf("revoked=%+v replayed=%t err=%v", revoked, replayed, err)
 	}
-	if err := handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
+	revoked, replayed, err = handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
 		TenantID: "tenant-a", ApplicationKey: "praxis-alpha", KeyID: "key-a", ActorID: "human:admin",
-		Reason: "security incident 42", IdempotencyKey: "revoke-tenant-a-alpha-key-a", Now: now.Add(2 * time.Second),
-	}); err != nil {
-		t.Fatalf("idempotent revoke: %v", err)
+		AuthorizationRevision: "revision-admin", Reason: "security incident 42", IdempotencyKey: "revoke-tenant-a-alpha-key-a", ExpectedRevision: 1, Now: now.Add(2 * time.Second),
+	})
+	if err != nil || !replayed || revoked.Revision != 2 {
+		t.Fatalf("replayed revoke=%+v replayed=%t err=%v", revoked, replayed, err)
 	}
-	if err := handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
+	if _, _, err := handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
+		TenantID: "tenant-a", ApplicationKey: "praxis-alpha", KeyID: "key-a", ActorID: "human:admin",
+		AuthorizationRevision: "revision-admin-next", Reason: "security incident 42", IdempotencyKey: "revoke-tenant-a-alpha-key-a", ExpectedRevision: 1, Now: now.Add(3 * time.Second),
+	}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("authorization revision reused revoke idempotency key: %v", err)
+	}
+	if _, _, err := handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
+		TenantID: "tenant-a", ApplicationKey: "praxis-alpha", KeyID: "key-a", ActorID: "human:admin",
+		AuthorizationRevision: "revision-admin", Reason: "security incident 42", IdempotencyKey: "revoke-tenant-a-alpha-key-a-different", ExpectedRevision: 1, Now: now.Add(3 * time.Second),
+	}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("stale revoke with different key error=%v", err)
+	}
+	if _, _, err := handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
 		TenantID: "tenant-b", ApplicationKey: "praxis-zeta", KeyID: "key-b", ActorID: "human:admin",
-		Reason: "cross tenant probe", IdempotencyKey: "cross-tenant-revoke-probe", Now: now.Add(time.Second),
+		AuthorizationRevision: "revision-admin", Reason: "cross tenant probe", IdempotencyKey: "cross-tenant-revoke-probe", ExpectedRevision: 1, Now: now.Add(time.Second),
 	}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("cross-tenant revoke error=%v", err)
 	}
@@ -252,50 +266,70 @@ func TestSQLiteManagementIdempotencyBindsActorTenantOperationAndPayload(t *testi
 		Key: domain.WorkloadKey{
 			TenantID: "tenant-a", ApplicationKey: "praxis-control", KeyID: "key-a", PublicKey: publicKey,
 		},
-		SourceKeyID: "key-source", ActorID: "human:admin", Reason: "approved workload registration", IdempotencyKey: "create-control-key-a", Now: now,
+		SourceKeyID: "key-source", ActorID: "human:admin", AuthorizationRevision: "revision-admin", Reason: "approved workload registration", IdempotencyKey: "create-control-key-a", Now: now,
 	}
-	created, err := handlers.CreateManagedWorkloadKey(t.Context(), store, input)
-	if err != nil || !created.CreatedAt.Equal(now) || !created.UpdatedAt.Equal(now) || created.Key.SubjectID != "control-a" ||
+	created, createReplayed, err := handlers.CreateManagedWorkloadKey(t.Context(), store, input)
+	if err != nil || createReplayed || created.Revision != 1 || !created.CreatedAt.Equal(now) || !created.UpdatedAt.Equal(now) || created.Key.SubjectID != "control-a" ||
 		len(created.Key.Permissions) != 1 || created.Key.Permissions[0] != permission {
 		t.Fatalf("created=%+v err=%v", created, err)
 	}
 	input.Now = now.Add(time.Minute)
-	replayed, err := handlers.CreateManagedWorkloadKey(t.Context(), store, input)
-	if err != nil || !replayed.CreatedAt.Equal(now) || !replayed.UpdatedAt.Equal(now) {
-		t.Fatalf("replayed=%+v err=%v", replayed, err)
+	replayedKey, createReplayed, err := handlers.CreateManagedWorkloadKey(t.Context(), store, input)
+	if err != nil || !createReplayed || !replayedKey.CreatedAt.Equal(now) || !replayedKey.UpdatedAt.Equal(now) {
+		t.Fatalf("replayed=%+v replayedFlag=%t err=%v", replayedKey, createReplayed, err)
 	}
-	if err := handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
+	changedAuthorization := input
+	changedAuthorization.AuthorizationRevision = "revision-admin-next"
+	if _, _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, changedAuthorization); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("authorization revision reused idempotency key: %v", err)
+	}
+	duplicateCreate := input
+	duplicateCreate.IdempotencyKey = "duplicate-create-control-key-a"
+	if _, _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, duplicateCreate); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("new idempotency key duplicated resource: %v", err)
+	}
+	if _, _, err := handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
 		TenantID: "tenant-a", ApplicationKey: "praxis-control", KeyID: "key-source", ActorID: "human:admin",
-		Reason: "source key rotation completed", IdempotencyKey: "revoke-source-key-after-rotation", Now: now.Add(2 * time.Minute),
+		AuthorizationRevision: "revision-admin", Reason: "source key rotation completed", IdempotencyKey: "revoke-source-key-after-rotation", ExpectedRevision: 1, Now: now.Add(2 * time.Minute),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	input.Now = now.Add(3 * time.Minute)
-	if _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, input); err != nil {
+	if _, _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, input); err != nil {
 		t.Fatalf("exact create replay after source revocation: %v", err)
 	}
 	fromRevokedSource := input
 	fromRevokedSource.Key.KeyID = "key-c"
 	fromRevokedSource.IdempotencyKey = "create-from-revoked-source"
-	if _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, fromRevokedSource); !errors.Is(err, domain.ErrForbidden) {
+	if _, _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, fromRevokedSource); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("new rotation from revoked source error=%v", err)
 	}
 	crossTenant := input
 	crossTenant.Key.TenantID = "tenant-b"
 	crossTenant.Key.KeyID = "key-cross"
 	crossTenant.IdempotencyKey = "cross-tenant-source-probe"
-	if _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, crossTenant); !errors.Is(err, domain.ErrNotFound) {
+	if _, _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, crossTenant); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("cross-tenant source error=%v", err)
 	}
 	changedReason := input
 	changedReason.Reason = "different approval reason"
-	if _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, changedReason); !errors.Is(err, domain.ErrConflict) {
+	if _, _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, changedReason); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("changed reason reused idempotency key: %v", err)
 	}
 	changedResource := input
 	changedResource.Key.KeyID = "key-b"
-	if _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, changedResource); !errors.Is(err, domain.ErrConflict) {
+	if _, _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, changedResource); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("changed resource reused idempotency key: %v", err)
+	}
+	if _, _, err := handlers.RevokeWorkloadKey(t.Context(), store, handlers.RevokeWorkloadKeyInput{
+		TenantID: "tenant-a", ApplicationKey: "praxis-control", KeyID: "key-a", ActorID: "human:admin",
+		AuthorizationRevision: "revision-admin", Reason: "retire rotated key", IdempotencyKey: "revoke-rotated-control-key-a", ExpectedRevision: 1, Now: now.Add(4 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	input.Now = now.Add(5 * time.Minute)
+	if _, _, err := handlers.CreateManagedWorkloadKey(t.Context(), store, input); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("create receipt replayed after target revocation: %v", err)
 	}
 
 	countRows := func(table, column string, predicates ...query.Predicate) int {
@@ -326,7 +360,7 @@ func TestSQLiteManagementIdempotencyBindsActorTenantOperationAndPayload(t *testi
 		}
 		return count
 	}
-	if count := countRows(managementOperationTable, "idempotency_hash", query.Equal("tenant_id", "tenant-a"), query.Equal("actor_id", "human:admin")); count != 2 {
+	if count := countRows(managementOperationTable, "idempotency_hash", query.Equal("tenant_id", "tenant-a"), query.Equal("actor_id", "human:admin")); count != 3 {
 		t.Fatalf("management operation count=%d", count)
 	}
 	if count := countRows(auditTable, "event_id", query.Equal("event", "service.workload_key_registered")); count != 2 {

@@ -19,6 +19,7 @@ export interface WorkloadKey {
   authorizationRevision: string;
   permissions: WorkloadPermission[];
   status: "active" | "revoked";
+  revision: number;
   expiresAtMillis?: number;
   createdAtMillis: number;
   updatedAtMillis: number;
@@ -44,6 +45,7 @@ export interface RevokeWorkloadKeyInput {
   keyId: string;
   reason: string;
   idempotencyKey: string;
+  expectedRevision: number;
 }
 
 export class ApiFailure extends Error {
@@ -94,7 +96,11 @@ export class WorkloadKeyClient {
         }),
       },
     });
-    return parseWorkloadKey(await responseJSON(response));
+    const value = await responseJSON(response);
+    const revision = responseRevision(response);
+    const key = parseWorkloadKey(value);
+    if (key.revision !== revision) invalidResponse();
+    return key;
   }
 
   async revoke(input: RevokeWorkloadKeyInput): Promise<void> {
@@ -103,21 +109,35 @@ export class WorkloadKeyClient {
       path: `${basePath}/${encodeURIComponent(input.applicationKey)}/${encodeURIComponent(input.keyId)}/revoke`,
       init: {
         method: "POST",
-        headers: mutationHeaders(input.idempotencyKey),
+        headers: mutationHeaders(input.idempotencyKey, input.expectedRevision),
         body: JSON.stringify({ reason: input.reason, confirmation: "confirmed" }),
       },
     });
-    if (!response.ok) throw await failureFrom(response);
-    if (response.status !== 204) throw new ApiFailure(502, "invalid_response");
+    const value = await responseJSON(response);
+    const revision = responseRevision(response);
+    if (!isRecord(value) || !exactKeys(value, ["application_key", "key_id", "status", "revision", "updated_at_ms"]) ||
+        value.application_key !== input.applicationKey || value.key_id !== input.keyId || value.status !== "revoked" ||
+        !positiveInteger(value.revision) || value.revision !== revision || !validMillis(value.updated_at_ms)) invalidResponse();
   }
 }
 
-function mutationHeaders(idempotencyKey: string): HeadersInit {
+function mutationHeaders(idempotencyKey: string, expectedRevision?: number): HeadersInit {
+  if (expectedRevision !== undefined && !positiveInteger(expectedRevision)) throw new ApiFailure(400, "invalid_request");
   return {
     Accept: "application/json",
     "Content-Type": "application/json",
     "Idempotency-Key": idempotencyKey,
+    ...(expectedRevision === undefined ? {} : { "If-Match": `"${expectedRevision}"` }),
   };
+}
+
+function responseRevision(response: Response): number {
+  const raw = response.headers.get("ETag");
+  if (raw === null || !/^"[1-9][0-9]*"$/.test(raw)) invalidResponse();
+  const token = raw.slice(1, -1);
+  const revision = Number(token);
+  if (!positiveInteger(revision) || String(revision) !== token) invalidResponse();
+  return revision;
 }
 
 async function responseJSON(response: Response): Promise<unknown> {
@@ -168,7 +188,8 @@ async function readLimitedText(response: Response, limit: number): Promise<strin
 }
 
 export function parsePage(value: unknown): WorkloadKeyPage {
-  if (!isRecord(value) || !Array.isArray(value.items) || value.items.length > 50) invalidResponse();
+  if (!isRecord(value) || !(exactKeys(value, ["items"]) || exactKeys(value, ["items", "next_cursor"])) ||
+      !Array.isArray(value.items) || value.items.length > 50) invalidResponse();
   const nextCursor = value.next_cursor;
   if (nextCursor !== undefined && !validBoundedString(nextCursor, 1, 512)) invalidResponse();
   return { items: value.items.map(parseWorkloadKey), ...(nextCursor === undefined ? {} : { nextCursor }) };
@@ -178,13 +199,16 @@ export function parseWorkloadKey(value: unknown): WorkloadKey {
   if (!isRecord(value)) invalidResponse();
   const status = value.status;
   const permissions = value.permissions;
+  const keys = ["application_key", "subject_id", "key_id", "public_key_thumbprint", "authorization_revision", "permissions", "status", "revision", "created_at_ms", "updated_at_ms", ...(value.expires_at_ms === undefined ? [] : ["expires_at_ms"])];
   if (
+    !exactKeys(value, keys) ||
     !validIdentifier(value.application_key) ||
     !validIdentifier(value.subject_id) ||
     !validIdentifier(value.key_id) ||
     typeof value.public_key_thumbprint !== "string" || !publicKeyThumbprint.test(value.public_key_thumbprint) ||
     typeof value.authorization_revision !== "string" || !authorizationRevision.test(value.authorization_revision) ||
     (status !== "active" && status !== "revoked") ||
+    !positiveInteger(value.revision) ||
     !Array.isArray(permissions) ||
     permissions.length > 128 ||
     !validMillis(value.created_at_ms) ||
@@ -202,6 +226,7 @@ export function parseWorkloadKey(value: unknown): WorkloadKey {
     authorizationRevision: value.authorization_revision,
     permissions: permissions.map(parsePermission),
     status,
+    revision: value.revision,
     createdAtMillis: value.created_at_ms,
     updatedAtMillis: value.updated_at_ms,
     ...(value.expires_at_ms === undefined ? {} : { expiresAtMillis: value.expires_at_ms }),
@@ -211,8 +236,10 @@ export function parseWorkloadKey(value: unknown): WorkloadKey {
 function parsePermission(value: unknown): WorkloadPermission {
   if (
     !isRecord(value) ||
+    !exactKeys(value, ["audience", "grant"]) ||
     !validIdentifier(value.audience) ||
     !isRecord(value.grant) ||
+    !exactKeys(value.grant, ["resource", "action"]) ||
     typeof value.grant.resource !== "string" || !capabilitySegment.test(value.grant.resource) ||
     typeof value.grant.action !== "string" || !capabilitySegment.test(value.grant.action)
   ) {
@@ -231,6 +258,15 @@ function validBoundedString(value: unknown, minimum: number, maximum: number): v
 
 function validMillis(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function positiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
+  const keys = Object.keys(value);
+  return keys.length === expected.length && expected.every((key) => Object.prototype.hasOwnProperty.call(value, key));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

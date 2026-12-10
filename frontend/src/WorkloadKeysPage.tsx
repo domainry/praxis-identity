@@ -504,6 +504,7 @@ function RevokeDialog({ target, onOpenChange, client, i18n, onRevoked }: {
       keyId: target.keyId,
       reason: reason.trim(),
       idempotencyKey,
+      expectedRevision: target.revision,
     };
     try {
       await client.revoke(input);

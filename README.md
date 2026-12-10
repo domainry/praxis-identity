@@ -149,9 +149,9 @@ browser management content/XSS policy.
 Praxis Identity owns the Workload Key management frontend source and publishes
 its approved ES module from the same process and port:
 
-- `GET /praxis/modules/praxis-identity/0.1.0/module.json` returns the no-store Source Owner module
+- `GET /praxis/modules/praxis-identity/0.2.0/module.json` returns the no-store Source Owner module
   descriptor;
-- `GET /praxis/modules/praxis-identity/0.1.0/praxis-identity-module.v0.1.0.js` returns the
+- `GET /praxis/modules/praxis-identity/0.2.0/praxis-identity-module.v0.2.0.js` returns the
   immutable ES module with exact JavaScript MIME and an SHA-256 ETag.
 
 The frontend is React/TypeScript with project-owned Shadcn/Radix primitives,

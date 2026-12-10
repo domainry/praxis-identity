@@ -77,6 +77,7 @@ func (binding *SQLStore) baselineStatements() ([]string, error) {
 			schema.Column("authorization_revision", schema.TextKey(255)).NotNull(),
 			schema.Column("permissions_json", schema.JSONText()).NotNull(),
 			schema.Column("status", schema.TextKey(32)).NotNull(),
+			schema.Column("revision", schema.BigInt()).NotNull(),
 			schema.Column("expires_at_ms", schema.BigInt()),
 			schema.Column("created_at_ms", schema.BigInt()).NotNull(),
 			schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
@@ -102,6 +103,7 @@ func (binding *SQLStore) baselineStatements() ([]string, error) {
 		schema.NewTable(binding.renderer, managementOperationTable).IfNotExists().Columns(
 			schema.Column("tenant_id", schema.TextKey(191)).NotNull(),
 			schema.Column("actor_id", schema.TextKey(191)).NotNull(),
+			schema.Column("authorization_revision", schema.TextKey(255)).NotNull(),
 			schema.Column("idempotency_hash", schema.TextKey(64)).NotNull(),
 			schema.Column("operation_kind", schema.TextKey(64)).NotNull(),
 			schema.Column("request_hash", schema.TextKey(64)).NotNull(),
@@ -195,27 +197,30 @@ func (binding *SQLStore) RegisterWorkloadKey(ctx context.Context, key domain.Wor
 	return transaction.Commit(ctx)
 }
 
-func (binding *SQLStore) CreateManagedWorkloadKey(ctx context.Context, input handlers.CreateManagedWorkloadKeyInput) (domain.StoredWorkloadKey, error) {
+func (binding *SQLStore) CreateManagedWorkloadKey(ctx context.Context, input handlers.CreateManagedWorkloadKeyInput) (domain.StoredWorkloadKey, bool, error) {
 	transaction, err := binding.profile.BeginWrite(ctx, binding.database)
 	if err != nil {
-		return domain.StoredWorkloadKey{}, err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	defer transaction.Rollback(ctx)
 	requestHash, err := managementCreateRequestHash(input)
 	if err != nil {
-		return domain.StoredWorkloadKey{}, err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	replay, err := binding.claimManagementOperation(ctx, transaction, managementOperation{
-		TenantID: input.Key.TenantID, ActorID: input.ActorID, IdempotencyKey: input.IdempotencyKey,
+		TenantID: input.Key.TenantID, ActorID: input.ActorID, AuthorizationRevision: input.AuthorizationRevision, IdempotencyKey: input.IdempotencyKey,
 		Kind: "workload_key.create", RequestHash: requestHash, ApplicationKey: input.Key.ApplicationKey,
 		KeyID: input.Key.KeyID, Reason: input.Reason, OccurredAt: input.Now,
 	})
 	if err != nil {
-		return domain.StoredWorkloadKey{}, err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	var stored domain.StoredWorkloadKey
 	if replay {
 		stored, err = binding.loadStoredWorkloadKey(ctx, transaction, input.Key.TenantID, input.Key.ApplicationKey, input.Key.KeyID)
+		if err == nil && (stored.Status != domain.WorkloadKeyActive || stored.Revision != 1) {
+			err = domain.ErrConflict
+		}
 	} else {
 		var source domain.StoredWorkloadKey
 		source, err = binding.loadStoredWorkloadKeyLocked(ctx, transaction, input.Key.TenantID, input.Key.ApplicationKey, input.SourceKeyID)
@@ -229,16 +234,20 @@ func (binding *SQLStore) CreateManagedWorkloadKey(ctx context.Context, input han
 			input.Key, err = domain.RotateWorkloadKey(source.Key, input.Key.KeyID, input.Key.PublicKey, input.Key.ExpiresAt, input.Now)
 		}
 		if err == nil {
-			stored, _, err = binding.registerWorkloadKey(ctx, transaction, input.Key, input.ActorID, input.Reason, input.Now)
+			var created bool
+			stored, created, err = binding.registerWorkloadKey(ctx, transaction, input.Key, input.ActorID, input.Reason, input.Now)
+			if err == nil && !created {
+				err = domain.ErrConflict
+			}
 		}
 	}
 	if err != nil {
-		return domain.StoredWorkloadKey{}, err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	if err := transaction.Commit(ctx); err != nil {
-		return domain.StoredWorkloadKey{}, err
+		return domain.StoredWorkloadKey{}, false, err
 	}
-	return stored, nil
+	return stored, replay, nil
 }
 
 func (binding *SQLStore) registerWorkloadKey(ctx context.Context, transaction ormdriver.Transaction, key domain.WorkloadKey, actorID, reason string, now time.Time) (domain.StoredWorkloadKey, bool, error) {
@@ -252,8 +261,8 @@ func (binding *SQLStore) registerWorkloadKey(ctx context.Context, transaction or
 		expiresAt = key.ExpiresAt.UnixMilli()
 	}
 	insert := query.NewInsertBuilder(binding.renderer, workloadKeyTable).
-		Columns("tenant_id", "application_key", "key_id", "subject_id", "public_key", "authorization_revision", "permissions_json", "status", "expires_at_ms", "created_at_ms", "updated_at_ms").
-		Values(key.TenantID, key.ApplicationKey, key.KeyID, key.SubjectID, []byte(key.PublicKey), key.AuthorizationRevision, string(permissions), "active", expiresAt, now.UnixMilli(), now.UnixMilli()).
+		Columns("tenant_id", "application_key", "key_id", "subject_id", "public_key", "authorization_revision", "permissions_json", "status", "revision", "expires_at_ms", "created_at_ms", "updated_at_ms").
+		Values(key.TenantID, key.ApplicationKey, key.KeyID, key.SubjectID, []byte(key.PublicKey), key.AuthorizationRevision, string(permissions), "active", int64(1), expiresAt, now.UnixMilli(), now.UnixMilli()).
 		OnConflictDoNothing("tenant_id", "application_key", "key_id")
 	statement, arguments, err := insert.Build()
 	if err != nil {
@@ -272,7 +281,7 @@ func (binding *SQLStore) registerWorkloadKey(ctx context.Context, transaction or
 		if loadErr != nil {
 			return domain.StoredWorkloadKey{}, false, loadErr
 		}
-		if existing.Status != domain.WorkloadKeyActive || existing.Key.SubjectID != key.SubjectID || existing.Key.AuthorizationRevision != key.AuthorizationRevision ||
+		if existing.Status != domain.WorkloadKeyActive || existing.Revision != 1 || existing.Key.SubjectID != key.SubjectID || existing.Key.AuthorizationRevision != key.AuthorizationRevision ||
 			!slices.Equal(existing.Key.PublicKey, key.PublicKey) || !slices.Equal(existing.Key.Permissions, key.Permissions) || !existing.Key.ExpiresAt.Equal(key.ExpiresAt) {
 			return domain.StoredWorkloadKey{}, false, domain.ErrConflict
 		}
@@ -284,7 +293,7 @@ func (binding *SQLStore) registerWorkloadKey(ctx context.Context, transaction or
 	if err := binding.insertAudit(ctx, transaction, key.TenantID, key.ApplicationKey, key.KeyID, "service.workload_key_registered", actorID, reason, now); err != nil {
 		return domain.StoredWorkloadKey{}, false, err
 	}
-	return domain.StoredWorkloadKey{Key: key, Status: domain.WorkloadKeyActive, CreatedAt: now, UpdatedAt: now}.Normalize(), true, nil
+	return domain.StoredWorkloadKey{Key: key, Status: domain.WorkloadKeyActive, Revision: 1, CreatedAt: now, UpdatedAt: now}.Normalize(), true, nil
 }
 
 func (binding *SQLStore) loadStoredWorkloadKey(ctx context.Context, transaction ormdriver.Transaction, tenantID, applicationKey, keyID string) (domain.StoredWorkloadKey, error) {
@@ -297,7 +306,7 @@ func (binding *SQLStore) loadStoredWorkloadKeyLocked(ctx context.Context, transa
 
 func (binding *SQLStore) loadStoredWorkloadKeyWithLock(ctx context.Context, transaction ormdriver.Transaction, tenantID, applicationKey, keyID string, lock bool) (domain.StoredWorkloadKey, error) {
 	selectBuilder := query.NewSelectBuilder(binding.renderer, workloadKeyTable).
-		Columns("subject_id", "public_key", "authorization_revision", "permissions_json", "status", "expires_at_ms", "created_at_ms", "updated_at_ms").
+		Columns("subject_id", "public_key", "authorization_revision", "permissions_json", "status", "revision", "expires_at_ms", "created_at_ms", "updated_at_ms").
 		Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("application_key", applicationKey), query.Equal("key_id", keyID)))
 	if lock {
 		var err error
@@ -310,11 +319,11 @@ func (binding *SQLStore) loadStoredWorkloadKeyWithLock(ctx context.Context, tran
 	if err != nil {
 		return domain.StoredWorkloadKey{}, err
 	}
-	var subjectID, revision, permissionsJSON, status string
+	var subjectID, authorizationRevision, permissionsJSON, status string
 	var publicKey []byte
 	var expiresAt sql.NullInt64
-	var createdAt, updatedAt int64
-	if err := transaction.QueryRowContext(ctx, statement, arguments...).Scan(&subjectID, &publicKey, &revision, &permissionsJSON, &status, &expiresAt, &createdAt, &updatedAt); err != nil {
+	var resourceRevision, createdAt, updatedAt int64
+	if err := transaction.QueryRowContext(ctx, statement, arguments...).Scan(&subjectID, &publicKey, &authorizationRevision, &permissionsJSON, &status, &resourceRevision, &expiresAt, &createdAt, &updatedAt); err != nil {
 		return domain.StoredWorkloadKey{}, err
 	}
 	var permissions []domain.Permission
@@ -323,13 +332,13 @@ func (binding *SQLStore) loadStoredWorkloadKeyWithLock(ctx context.Context, tran
 	}
 	key := domain.WorkloadKey{
 		TenantID: tenantID, ApplicationKey: applicationKey, SubjectID: subjectID, KeyID: keyID,
-		PublicKey: ed25519.PublicKey(publicKey), AuthorizationRevision: revision, Permissions: permissions,
+		PublicKey: ed25519.PublicKey(publicKey), AuthorizationRevision: authorizationRevision, Permissions: permissions,
 	}
 	if expiresAt.Valid {
 		key.ExpiresAt = time.UnixMilli(expiresAt.Int64).UTC()
 	}
 	return domain.StoredWorkloadKey{
-		Key: key, Status: domain.WorkloadKeyStatus(status),
+		Key: key, Status: domain.WorkloadKeyStatus(status), Revision: resourceRevision,
 		CreatedAt: time.UnixMilli(createdAt).UTC(), UpdatedAt: time.UnixMilli(updatedAt).UTC(),
 	}.Normalize(), nil
 }
@@ -435,7 +444,7 @@ func (binding *SQLStore) ListWorkloadKeys(ctx context.Context, scope handlers.Li
 		))
 	}
 	statement, arguments, err := query.NewSelectBuilder(binding.renderer, workloadKeyTable).
-		Columns("application_key", "key_id", "subject_id", "public_key", "authorization_revision", "permissions_json", "status", "expires_at_ms", "created_at_ms", "updated_at_ms").
+		Columns("application_key", "key_id", "subject_id", "public_key", "authorization_revision", "permissions_json", "status", "revision", "expires_at_ms", "created_at_ms", "updated_at_ms").
 		Where(query.And(predicates...)).
 		OrderBy(query.Ascending("application_key"), query.Ascending("key_id")).
 		Limit(scope.Limit).
@@ -450,11 +459,11 @@ func (binding *SQLStore) ListWorkloadKeys(ctx context.Context, scope handlers.Li
 	defer rows.Close()
 	values := make([]domain.StoredWorkloadKey, 0, scope.Limit)
 	for rows.Next() {
-		var applicationKey, keyID, subjectID, revision, permissionsJSON, status string
+		var applicationKey, keyID, subjectID, authorizationRevision, permissionsJSON, status string
 		var publicKey []byte
 		var expiresAt sql.NullInt64
-		var createdAt, updatedAt int64
-		if err := rows.Scan(&applicationKey, &keyID, &subjectID, &publicKey, &revision, &permissionsJSON, &status, &expiresAt, &createdAt, &updatedAt); err != nil {
+		var resourceRevision, createdAt, updatedAt int64
+		if err := rows.Scan(&applicationKey, &keyID, &subjectID, &publicKey, &authorizationRevision, &permissionsJSON, &status, &resourceRevision, &expiresAt, &createdAt, &updatedAt); err != nil {
 			return nil, err
 		}
 		var permissions []domain.Permission
@@ -463,13 +472,13 @@ func (binding *SQLStore) ListWorkloadKeys(ctx context.Context, scope handlers.Li
 		}
 		key := domain.WorkloadKey{
 			TenantID: scope.TenantID, ApplicationKey: applicationKey, SubjectID: subjectID, KeyID: keyID,
-			PublicKey: ed25519.PublicKey(publicKey), AuthorizationRevision: revision, Permissions: permissions,
+			PublicKey: ed25519.PublicKey(publicKey), AuthorizationRevision: authorizationRevision, Permissions: permissions,
 		}
 		if expiresAt.Valid {
 			key.ExpiresAt = time.UnixMilli(expiresAt.Int64).UTC()
 		}
 		values = append(values, domain.StoredWorkloadKey{
-			Key: key, Status: domain.WorkloadKeyStatus(status),
+			Key: key, Status: domain.WorkloadKeyStatus(status), Revision: resourceRevision,
 			CreatedAt: time.UnixMilli(createdAt).UTC(), UpdatedAt: time.UnixMilli(updatedAt).UTC(),
 		})
 	}
@@ -479,92 +488,101 @@ func (binding *SQLStore) ListWorkloadKeys(ctx context.Context, scope handlers.Li
 	return values, nil
 }
 
-func (binding *SQLStore) RevokeWorkloadKey(ctx context.Context, input handlers.RevokeWorkloadKeyInput) error {
+func (binding *SQLStore) RevokeWorkloadKey(ctx context.Context, input handlers.RevokeWorkloadKeyInput) (domain.StoredWorkloadKey, bool, error) {
 	transaction, err := binding.profile.BeginWrite(ctx, binding.database)
 	if err != nil {
-		return err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	defer transaction.Rollback(ctx)
 	requestHash, err := managementRevokeRequestHash(input)
 	if err != nil {
-		return err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	replay, err := binding.claimManagementOperation(ctx, transaction, managementOperation{
-		TenantID: input.TenantID, ActorID: input.ActorID, IdempotencyKey: input.IdempotencyKey,
+		TenantID: input.TenantID, ActorID: input.ActorID, AuthorizationRevision: input.AuthorizationRevision, IdempotencyKey: input.IdempotencyKey,
 		Kind: "workload_key.revoke", RequestHash: requestHash, ApplicationKey: input.ApplicationKey,
 		KeyID: input.KeyID, Reason: input.Reason, OccurredAt: input.Now,
 	})
 	if err != nil {
-		return err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	if replay {
 		stored, loadErr := binding.loadStoredWorkloadKey(ctx, transaction, input.TenantID, input.ApplicationKey, input.KeyID)
 		if loadErr != nil {
-			return loadErr
+			return domain.StoredWorkloadKey{}, false, loadErr
 		}
-		if stored.Status != domain.WorkloadKeyRevoked {
-			return domain.ErrConflict
+		if stored.Status != domain.WorkloadKeyRevoked || stored.Revision != input.ExpectedRevision+1 {
+			return domain.StoredWorkloadKey{}, false, domain.ErrConflict
 		}
-		return transaction.Commit(ctx)
+		if err := transaction.Commit(ctx); err != nil {
+			return domain.StoredWorkloadKey{}, false, err
+		}
+		return stored, true, nil
 	}
 	statement, arguments, err := query.NewUpdateBuilder(binding.renderer, workloadKeyTable).
 		Set("status", string(domain.WorkloadKeyRevoked)).
+		Set("revision", input.ExpectedRevision+1).
 		Set("updated_at_ms", input.Now.UTC().UnixMilli()).
 		Where(query.And(
 			query.Equal("tenant_id", input.TenantID), query.Equal("application_key", input.ApplicationKey), query.Equal("key_id", input.KeyID),
-			query.Equal("status", string(domain.WorkloadKeyActive)),
+			query.Equal("status", string(domain.WorkloadKeyActive)), query.Equal("revision", input.ExpectedRevision),
 		)).Build()
 	if err != nil {
-		return err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	result, err := transaction.ExecContext(ctx, statement, arguments...)
 	if err != nil {
-		return err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	changed, err := result.RowsAffected()
 	if err != nil {
-		return err
+		return domain.StoredWorkloadKey{}, false, err
 	}
 	if changed == 0 {
-		stored, loadErr := binding.loadStoredWorkloadKey(ctx, transaction, input.TenantID, input.ApplicationKey, input.KeyID)
+		_, loadErr := binding.loadStoredWorkloadKey(ctx, transaction, input.TenantID, input.ApplicationKey, input.KeyID)
 		if errors.Is(loadErr, sql.ErrNoRows) {
-			return domain.ErrNotFound
+			return domain.StoredWorkloadKey{}, false, domain.ErrNotFound
 		}
 		if loadErr != nil {
-			return loadErr
+			return domain.StoredWorkloadKey{}, false, loadErr
 		}
-		if stored.Status == domain.WorkloadKeyRevoked {
-			return transaction.Commit(ctx)
-		}
-		return domain.ErrConflict
+		return domain.StoredWorkloadKey{}, false, domain.ErrConflict
 	}
 	if changed != 1 {
-		return domain.ErrConflict
+		return domain.StoredWorkloadKey{}, false, domain.ErrConflict
 	}
 	if err := binding.insertAudit(ctx, transaction, input.TenantID, input.ApplicationKey, input.KeyID, "service.workload_key_revoked", input.ActorID, input.Reason, input.Now); err != nil {
-		return err
+		return domain.StoredWorkloadKey{}, false, err
 	}
-	return transaction.Commit(ctx)
+	stored, err := binding.loadStoredWorkloadKey(ctx, transaction, input.TenantID, input.ApplicationKey, input.KeyID)
+	if err != nil {
+		return domain.StoredWorkloadKey{}, false, err
+	}
+	if err := transaction.Commit(ctx); err != nil {
+		return domain.StoredWorkloadKey{}, false, err
+	}
+	return stored, false, nil
 }
 
 type managementOperation struct {
-	TenantID       string
-	ActorID        string
-	IdempotencyKey string
-	Kind           string
-	RequestHash    string
-	ApplicationKey string
-	KeyID          string
-	Reason         string
-	OccurredAt     time.Time
+	TenantID              string
+	ActorID               string
+	AuthorizationRevision string
+	IdempotencyKey        string
+	Kind                  string
+	RequestHash           string
+	ApplicationKey        string
+	KeyID                 string
+	Reason                string
+	OccurredAt            time.Time
 }
 
 func (binding *SQLStore) claimManagementOperation(ctx context.Context, transaction ormdriver.Transaction, operation managementOperation) (bool, error) {
 	idempotencyDigest := sha256.Sum256([]byte("praxis-service-identity-management-idempotency-v1\x00" + operation.IdempotencyKey))
 	idempotencyHash := hex.EncodeToString(idempotencyDigest[:])
 	statement, arguments, err := query.NewInsertBuilder(binding.renderer, managementOperationTable).
-		Columns("tenant_id", "actor_id", "idempotency_hash", "operation_kind", "request_hash", "application_key", "key_id", "operation_reason", "occurred_at_ms").
-		Values(operation.TenantID, operation.ActorID, idempotencyHash, operation.Kind, operation.RequestHash, operation.ApplicationKey, operation.KeyID, operation.Reason, operation.OccurredAt.UTC().UnixMilli()).
+		Columns("tenant_id", "actor_id", "authorization_revision", "idempotency_hash", "operation_kind", "request_hash", "application_key", "key_id", "operation_reason", "occurred_at_ms").
+		Values(operation.TenantID, operation.ActorID, operation.AuthorizationRevision, idempotencyHash, operation.Kind, operation.RequestHash, operation.ApplicationKey, operation.KeyID, operation.Reason, operation.OccurredAt.UTC().UnixMilli()).
 		OnConflictDoNothing("tenant_id", "actor_id", "idempotency_hash").
 		Build()
 	if err != nil {
@@ -585,18 +603,18 @@ func (binding *SQLStore) claimManagementOperation(ctx context.Context, transacti
 		return false, domain.ErrConflict
 	}
 	statement, arguments, err = query.NewSelectBuilder(binding.renderer, managementOperationTable).
-		Columns("operation_kind", "request_hash", "application_key", "key_id").
+		Columns("authorization_revision", "operation_kind", "request_hash", "application_key", "key_id").
 		Where(query.And(
 			query.Equal("tenant_id", operation.TenantID), query.Equal("actor_id", operation.ActorID), query.Equal("idempotency_hash", idempotencyHash),
 		)).Build()
 	if err != nil {
 		return false, err
 	}
-	var kind, requestHash, applicationKey, keyID string
-	if err := transaction.QueryRowContext(ctx, statement, arguments...).Scan(&kind, &requestHash, &applicationKey, &keyID); err != nil {
+	var authorizationRevision, kind, requestHash, applicationKey, keyID string
+	if err := transaction.QueryRowContext(ctx, statement, arguments...).Scan(&authorizationRevision, &kind, &requestHash, &applicationKey, &keyID); err != nil {
 		return false, err
 	}
-	if kind != operation.Kind || requestHash != operation.RequestHash || applicationKey != operation.ApplicationKey || keyID != operation.KeyID {
+	if authorizationRevision != operation.AuthorizationRevision || kind != operation.Kind || requestHash != operation.RequestHash || applicationKey != operation.ApplicationKey || keyID != operation.KeyID {
 		return false, domain.ErrConflict
 	}
 	return true, nil
@@ -604,13 +622,14 @@ func (binding *SQLStore) claimManagementOperation(ctx context.Context, transacti
 
 func managementCreateRequestHash(input handlers.CreateManagedWorkloadKeyInput) (string, error) {
 	type createDigest struct {
-		TenantID        string `json:"tenant_id"`
-		ApplicationKey  string `json:"application_key"`
-		SourceKeyID     string `json:"source_key_id"`
-		KeyID           string `json:"key_id"`
-		PublicKey       []byte `json:"public_key"`
-		ExpiresAtMillis *int64 `json:"expires_at_ms"`
-		Reason          string `json:"reason"`
+		TenantID              string `json:"tenant_id"`
+		AuthorizationRevision string `json:"authorization_revision"`
+		ApplicationKey        string `json:"application_key"`
+		SourceKeyID           string `json:"source_key_id"`
+		KeyID                 string `json:"key_id"`
+		PublicKey             []byte `json:"public_key"`
+		ExpiresAtMillis       *int64 `json:"expires_at_ms"`
+		Reason                string `json:"reason"`
 	}
 	var expiresAtMillis *int64
 	if !input.Key.ExpiresAt.IsZero() {
@@ -618,18 +637,20 @@ func managementCreateRequestHash(input handlers.CreateManagedWorkloadKeyInput) (
 		expiresAtMillis = &value
 	}
 	return managementRequestHash(createDigest{
-		TenantID: input.Key.TenantID, ApplicationKey: input.Key.ApplicationKey, SourceKeyID: input.SourceKeyID,
+		TenantID: input.Key.TenantID, AuthorizationRevision: input.AuthorizationRevision, ApplicationKey: input.Key.ApplicationKey, SourceKeyID: input.SourceKeyID,
 		KeyID: input.Key.KeyID, PublicKey: []byte(input.Key.PublicKey), ExpiresAtMillis: expiresAtMillis, Reason: input.Reason,
 	})
 }
 
 func managementRevokeRequestHash(input handlers.RevokeWorkloadKeyInput) (string, error) {
 	return managementRequestHash(struct {
-		TenantID       string `json:"tenant_id"`
-		ApplicationKey string `json:"application_key"`
-		KeyID          string `json:"key_id"`
-		Reason         string `json:"reason"`
-	}{TenantID: input.TenantID, ApplicationKey: input.ApplicationKey, KeyID: input.KeyID, Reason: input.Reason})
+		TenantID              string `json:"tenant_id"`
+		AuthorizationRevision string `json:"authorization_revision"`
+		ApplicationKey        string `json:"application_key"`
+		KeyID                 string `json:"key_id"`
+		Reason                string `json:"reason"`
+		ExpectedRevision      int64  `json:"expected_revision"`
+	}{TenantID: input.TenantID, AuthorizationRevision: input.AuthorizationRevision, ApplicationKey: input.ApplicationKey, KeyID: input.KeyID, Reason: input.Reason, ExpectedRevision: input.ExpectedRevision})
 }
 
 func managementRequestHash(value any) (string, error) {
