@@ -140,11 +140,11 @@ function responseRevision(response: Response): number {
   return revision;
 }
 
-async function responseJSON(response: Response): Promise<unknown> {
+export async function responseJSON(response: Response, limit = 64 * 1024): Promise<unknown> {
   if (!response.ok) throw await failureFrom(response);
   const type = response.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (type !== "application/json") throw new ApiFailure(502, "invalid_response");
-  const text = await readLimitedText(response, 64 * 1024);
+  const text = await readLimitedText(response, limit);
   try {
     return JSON.parse(text) as unknown;
   } catch {

@@ -378,6 +378,43 @@
   white-space: nowrap;
 }
 
+.pi-organization-name {
+  display: inline-flex;
+  min-width: 210px;
+  align-items: center;
+  gap: 9px;
+}
+
+.pi-organization-name > i {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border: 2px solid #8fa2c6;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.pi-organization-name strong,
+.pi-organization-name small {
+  display: block;
+}
+
+.pi-organization-name small {
+  margin-top: 1px;
+  color: var(--pi-tertiary);
+  font-family: "SFMono-Regular", "Cascadia Code", ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.pi-org-path {
+  display: block;
+  max-width: 340px;
+  overflow: hidden;
+  color: var(--pi-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pi-date {
   color: var(--pi-secondary);
   white-space: nowrap;
@@ -574,6 +611,16 @@
 .pi-form {
   display: grid;
   gap: 16px;
+}
+
+.pi-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.pi-form-grid .pi-field:nth-child(4) {
+  grid-column: 1 / -1;
 }
 
 .pi-field {
@@ -786,6 +833,8 @@
     animation: pi-sheet-in 180ms ease-out;
   }
   .pi-definition { grid-template-columns: 1fr; gap: 3px; }
+  .pi-form-grid { grid-template-columns: 1fr; }
+  .pi-form-grid .pi-field:nth-child(4) { grid-column: auto; }
   .pi-definition > span:last-child { text-align: left; }
   .pi-drawer-actions { flex-direction: column; }
   .pi-drawer-actions .pi-button { width: 100%; min-height: 44px; }

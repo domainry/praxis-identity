@@ -2,17 +2,24 @@
   "schema": "praxis-console-source-module-v1",
   "module_key": "praxis-identity",
   "owner_service": "praxis-identity",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "shell_contract_version": "praxis-console-shell-v1",
-  "frontend_entry": "/praxis/modules/praxis-identity/0.2.0/praxis-identity-module.v0.2.0.js",
-  "content_digest_sha256": "92e7e43180ab2af7d3f96753554c889a9a81ca6581dace6d7c5db2db1256add6",
-  "integrity": "sha256-kufkMYCrKvfT+WdTVUyImpqBymWB2s5tfF2y2xJWrdY=",
+  "frontend_entry": "/praxis/modules/praxis-identity/0.3.0/praxis-identity-module.v0.3.0.js",
+  "content_digest_sha256": "2e71115de76f2342a4d49c0bf3e2e5224501149b9181aacaac4c3f9576f5b488",
+  "integrity": "sha256-LnERXedvI0Kk1JwL8+LlIkUBFJuRgarKrEw/lXb1tIg=",
   "routes": [
     {
       "path": "/identity/workload-keys",
       "export": "mountPraxisIdentityModule",
       "required_capabilities": [
         "praxis_service_workload_key.read"
+      ]
+    },
+    {
+      "path": "/organizations",
+      "export": "mountPraxisIdentityOrganizationsModule",
+      "required_capabilities": [
+        "identity.organization_units.list"
       ]
     }
   ],
@@ -30,6 +37,20 @@
       "required_capabilities": [
         "praxis_service_workload_key.read"
       ]
+    },
+    {
+      "group": "identity",
+      "key": "organizations",
+      "route": "/organizations",
+      "icon": "network",
+      "labels": {
+        "en-US": "Organizations",
+        "zh-CN": "组织管理",
+        "ja-JP": "組織管理"
+      },
+      "required_capabilities": [
+        "identity.organization_units.list"
+      ]
     }
   ],
   "api_bindings": [
@@ -40,7 +61,8 @@
       ],
       "methods": [
         "GET",
-        "POST"
+        "POST",
+        "PATCH"
       ],
       "browser_session_path": "/api/identity/v1/auth"
     }

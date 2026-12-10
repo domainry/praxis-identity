@@ -1,17 +1,20 @@
 import { createRoot } from "react-dom/client";
 import React from "react";
 import styles from "./styles.css?inline";
+import { OrganizationsPage } from "./OrganizationsPage";
 import { WorkloadKeysPage } from "./WorkloadKeysPage";
 import { assertHost, type MountedPraxisIdentityModule, type PraxisIdentityHost } from "./contracts";
 
-const styleMarker = "praxis-identity-module-v0.2.0";
+const styleMarker = "praxis-identity-module-v0.3.0";
 let mountCount = 0;
+
+type SourceModuleMount = (container: HTMLElement, host: PraxisIdentityHost) => MountedPraxisIdentityModule;
 
 type SourceModuleRegistration = {
   moduleKey: string;
   ownerService: string;
   version: string;
-  exports: Record<string, typeof mountPraxisIdentityModule>;
+  exports: Record<string, SourceModuleMount>;
 };
 
 declare global {
@@ -23,12 +26,20 @@ declare global {
 }
 
 export function mountPraxisIdentityModule(container: HTMLElement, host: PraxisIdentityHost): MountedPraxisIdentityModule {
+  return mountPage(container, host, <WorkloadKeysPage host={host} />);
+}
+
+export function mountPraxisIdentityOrganizationsModule(container: HTMLElement, host: PraxisIdentityHost): MountedPraxisIdentityModule {
+  return mountPage(container, host, <OrganizationsPage host={host} />);
+}
+
+function mountPage(container: HTMLElement, host: PraxisIdentityHost, page: React.ReactNode): MountedPraxisIdentityModule {
   if (!(container instanceof HTMLElement)) throw new TypeError("Praxis Identity mount container is invalid");
   assertHost(host);
   ensureStyles();
   mountCount += 1;
   const root = createRoot(container);
-  root.render(<WorkloadKeysPage host={host} />);
+  root.render(page);
   let mounted = true;
   return {
     unmount() {
@@ -52,8 +63,8 @@ function ensureStyles(): void {
 window.__PRAXIS_CONSOLE_SOURCE_MODULE_REGISTRY_V1__?.register({
   moduleKey: "praxis-identity",
   ownerService: "praxis-identity",
-  version: "0.2.0",
-  exports: { mountPraxisIdentityModule },
+  version: "0.3.0",
+  exports: { mountPraxisIdentityModule, mountPraxisIdentityOrganizationsModule },
 });
 
 export type { MountedPraxisIdentityModule, PraxisIdentityHost } from "./contracts";

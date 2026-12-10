@@ -279,6 +279,7 @@ func Run(ctx context.Context, config Config) error {
 	root := http.NewServeMux()
 	root.Handle("GET /live", healthHandler(nil))
 	root.Handle("GET /ready", healthHandler(database.Database().PingContext))
+	root.Handle(identityhttp.OrganizationUnitManagementBasePath, identityhttp.OrganizationUnitManagementAlias(handler))
 	root.Handle("/", handler)
 	server := &http.Server{
 		Addr: config.Address, Handler: securityHeaders(root), ReadHeaderTimeout: 5 * time.Second,

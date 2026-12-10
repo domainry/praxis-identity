@@ -5,10 +5,13 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(root, "../internal/httpapi/frontendmodule/assets");
-const entry = "praxis-identity-module.v0.2.0.js";
-const moduleBasePath = "/praxis/modules/praxis-identity/0.2.0";
-const bytes = await readFile(resolve(output, entry));
-const source = bytes.toString("utf8");
+const entry = "praxis-identity-module.v0.3.0.js";
+const moduleBasePath = "/praxis/modules/praxis-identity/0.3.0";
+const assetPath = resolve(output, entry);
+const generated = (await readFile(assetPath)).toString("utf8");
+const source = generated.replace(/[\t ]+$/gm, "");
+if (source !== generated) await writeFile(assetPath, source, { mode: 0o644 });
+const bytes = Buffer.from(source, "utf8");
 for (const forbidden of [
   "process.env.NODE_ENV",
   "sourceMappingURL=",
@@ -32,32 +35,53 @@ const descriptor = {
   schema: "praxis-console-source-module-v1",
   module_key: "praxis-identity",
   owner_service: "praxis-identity",
-  version: "0.2.0",
+  version: "0.3.0",
   shell_contract_version: "praxis-console-shell-v1",
   frontend_entry: `${moduleBasePath}/${entry}`,
   content_digest_sha256: digest,
   integrity,
-  routes: [{
-    path: "/identity/workload-keys",
-    export: "mountPraxisIdentityModule",
-    required_capabilities: ["praxis_service_workload_key.read"]
-  }],
-  navigation: [{
-    group: "identity",
-    key: "workload-keys",
-    route: "/identity/workload-keys",
-    icon: "key-round",
-    labels: {
-      "en-US": "Workload keys",
-      "zh-CN": "工作负载密钥",
-      "ja-JP": "ワークロードキー"
+  routes: [
+    {
+      path: "/identity/workload-keys",
+      export: "mountPraxisIdentityModule",
+      required_capabilities: ["praxis_service_workload_key.read"]
     },
-    required_capabilities: ["praxis_service_workload_key.read"]
-  }],
+    {
+      path: "/organizations",
+      export: "mountPraxisIdentityOrganizationsModule",
+      required_capabilities: ["identity.organization_units.list"]
+    }
+  ],
+  navigation: [
+    {
+      group: "identity",
+      key: "workload-keys",
+      route: "/identity/workload-keys",
+      icon: "key-round",
+      labels: {
+        "en-US": "Workload keys",
+        "zh-CN": "工作负载密钥",
+        "ja-JP": "ワークロードキー"
+      },
+      required_capabilities: ["praxis_service_workload_key.read"]
+    },
+    {
+      group: "identity",
+      key: "organizations",
+      route: "/organizations",
+      icon: "network",
+      labels: {
+        "en-US": "Organizations",
+        "zh-CN": "组织管理",
+        "ja-JP": "組織管理"
+      },
+      required_capabilities: ["identity.organization_units.list"]
+    }
+  ],
   api_bindings: [{
     audience: "praxis-identity",
     path_prefixes: ["/praxis/management/"],
-    methods: ["GET", "POST"],
+    methods: ["GET", "POST", "PATCH"],
     browser_session_path: "/api/identity/v1/auth"
   }],
   locales: ["en-US", "zh-CN", "ja-JP"],

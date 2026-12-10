@@ -15,13 +15,13 @@ import (
 )
 
 const (
-	ModuleBasePath = "/praxis/modules/praxis-identity/0.2.0"
+	ModuleBasePath = "/praxis/modules/praxis-identity/0.3.0"
 	manifestPath   = ModuleBasePath + "/module.json"
-	assetName      = "praxis-identity-module.v0.2.0.js"
+	assetName      = "praxis-identity-module.v0.3.0.js"
 	assetPath      = ModuleBasePath + "/" + assetName
 )
 
-//go:embed assets/module.json assets/praxis-identity-module.v0.2.0.js
+//go:embed assets/module.json assets/praxis-identity-module.v0.3.0.js
 var distribution embed.FS
 
 type descriptor struct {
@@ -105,16 +105,23 @@ func newRoutes(manifest, asset []byte) (http.Handler, error) {
 
 func validateDescriptor(value descriptor, asset []byte) error {
 	readCapability := []string{"praxis_service_workload_key.read"}
+	organizationReadCapability := []string{"identity.organization_units.list"}
 	if value.Schema != "praxis-console-source-module-v1" || value.ModuleKey != "praxis-identity" || value.OwnerService != "praxis-identity" ||
-		value.Version != "0.2.0" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
-		value.MinimumConsoleVersion != "0.1.0" || len(value.Routes) != 1 || value.Routes[0].Path != "/identity/workload-keys" ||
+		value.Version != "0.3.0" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
+		value.MinimumConsoleVersion != "0.1.0" || len(value.Routes) != 2 || value.Routes[0].Path != "/identity/workload-keys" ||
 		value.Routes[0].Export != "mountPraxisIdentityModule" || !exactStrings(value.Routes[0].RequiredCapabilities, readCapability) ||
-		len(value.Navigation) != 1 || value.Navigation[0].Group != "identity" || value.Navigation[0].Key != "workload-keys" ||
+		value.Routes[1].Path != "/organizations" || value.Routes[1].Export != "mountPraxisIdentityOrganizationsModule" ||
+		!exactStrings(value.Routes[1].RequiredCapabilities, organizationReadCapability) || len(value.Navigation) != 2 ||
+		value.Navigation[0].Group != "identity" || value.Navigation[0].Key != "workload-keys" ||
 		value.Navigation[0].Route != "/identity/workload-keys" || value.Navigation[0].Icon != "key-round" ||
-		!exactLabels(value.Navigation[0].Labels) || !exactStrings(value.Navigation[0].RequiredCapabilities, readCapability) ||
+		!exactLabels(value.Navigation[0].Labels, map[string]string{"en-US": "Workload keys", "zh-CN": "工作负载密钥", "ja-JP": "ワークロードキー"}) ||
+		!exactStrings(value.Navigation[0].RequiredCapabilities, readCapability) || value.Navigation[1].Group != "identity" ||
+		value.Navigation[1].Key != "organizations" || value.Navigation[1].Route != "/organizations" || value.Navigation[1].Icon != "network" ||
+		!exactLabels(value.Navigation[1].Labels, map[string]string{"en-US": "Organizations", "zh-CN": "组织管理", "ja-JP": "組織管理"}) ||
+		!exactStrings(value.Navigation[1].RequiredCapabilities, organizationReadCapability) ||
 		len(value.APIBindings) != 1 || value.APIBindings[0].Audience != "praxis-identity" ||
 		!exactStrings(value.APIBindings[0].PathPrefixes, []string{"/praxis/management/"}) ||
-		!exactStrings(value.APIBindings[0].Methods, []string{"GET", "POST"}) || value.APIBindings[0].BrowserSessionPath != "/api/identity/v1/auth" ||
+		!exactStrings(value.APIBindings[0].Methods, []string{"GET", "POST", "PATCH"}) || value.APIBindings[0].BrowserSessionPath != "/api/identity/v1/auth" ||
 		!exactStrings(value.Locales, []string{"en-US", "zh-CN", "ja-JP"}) {
 		return errors.New("Praxis Identity frontend descriptor contract is invalid")
 	}
@@ -134,14 +141,9 @@ func validateDescriptor(value descriptor, asset []byte) error {
 	return nil
 }
 
-func exactLabels(actual map[string]string) bool {
-	if len(actual) != 3 {
+func exactLabels(actual, expected map[string]string) bool {
+	if len(actual) != len(expected) {
 		return false
-	}
-	expected := map[string]string{
-		"en-US": "Workload keys",
-		"zh-CN": "工作负载密钥",
-		"ja-JP": "ワークロードキー",
 	}
 	for locale, label := range expected {
 		if actual[locale] != label {
