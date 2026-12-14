@@ -13,10 +13,10 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   UserRound,
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ApiFailure } from "./api";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,29 +29,41 @@ import {
   Field,
   Input,
   Select,
+  SelectOption,
+  Textarea,
 } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 import {
-  MemberClient,
+  ApiFailure,
+  memberClient,
   memberPermissions,
   memberWorkerTypes,
   type Member,
   type MemberDisableImpact,
   type MemberInput,
   type MemberPage,
+  type MemberRoleAssignment,
+  type MemberScopeContextPreview,
+  type MemberScopeContextInput,
+  type MemberSecurityFactor,
+  type MemberSecurityFactorType,
+  type MemberSecurityProfile,
   type MemberStatus,
   type MemberWorkerType,
-} from "./members-api";
-import { OrganizationClient, organizationPermissions, type OrganizationUnit } from "./organizations-api";
+  type AssignableMemberRole,
+  organizationClient,
+  organizationPermissions,
+  type OrganizationUnit,
+} from "./project-client";
 
 type LoadState = "loading" | "ready" | "error" | "denied";
 type CreationMode = "invite" | "direct";
 
 export function MembersPage({ host }: { host: PraxisIdentityHost }) {
   const i18n = useMemo(() => translator(host.locale), [host.locale]);
-  const client = useMemo(() => new MemberClient(host), [host]);
-  const organizationClient = useMemo(() => new OrganizationClient(host), [host]);
+  const client = useMemo(() => memberClient(host), [host]);
+  const organizationsClient = useMemo(() => organizationClient(host), [host]);
   const mayRead = host.hasCapability(memberPermissions.search);
   const mayLoadOrganizations = host.hasCapability(organizationPermissions.read);
   const mayInvite = host.hasCapability(memberPermissions.invite) && mayLoadOrganizations;
@@ -59,6 +71,13 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
   const mayResend = host.hasCapability(memberPermissions.resendInvitation);
   const mayDisable = host.hasCapability(memberPermissions.disable) && host.hasCapability(memberPermissions.disableImpact);
   const mayEnable = host.hasCapability(memberPermissions.enable);
+  const mayListRoles = host.hasCapability(memberPermissions.roleList);
+  const mayAssignRoles = host.hasCapability(memberPermissions.roleAssignable) && host.hasCapability(memberPermissions.roleAssign);
+  const mayRevokeRoles = host.hasCapability(memberPermissions.roleRevoke);
+  const mayViewSecurity = host.hasCapability(memberPermissions.securityGet);
+  const mayRevokeFactor = host.hasCapability(memberPermissions.mfaRevoke);
+  const mayManageScopeContext = mayRead && mayLoadOrganizations && host.hasCapability(memberPermissions.get) &&
+    host.hasCapability(memberPermissions.scopeContextImpact) && host.hasCapability(memberPermissions.scopeContextUpdate);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [failure, setFailure] = useState<ApiFailure>();
   const [actionFailure, setActionFailure] = useState<ApiFailure>();
@@ -72,6 +91,9 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
   const [cursorHistory, setCursorHistory] = useState<Array<string | undefined>>([]);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [selected, setSelected] = useState<Member>();
+  const [roleTarget, setRoleTarget] = useState<Member>();
+  const [scopeTarget, setScopeTarget] = useState<Member>();
+  const [securityTarget, setSecurityTarget] = useState<Member>();
   const [creationMode, setCreationMode] = useState<CreationMode>();
   const [provisioning, setProvisioning] = useState<{ member: Member; password: string }>();
   const [statusDialog, setStatusDialog] = useState<{ member: Member; next: MemberStatus; impact?: MemberDisableImpact }>();
@@ -111,18 +133,19 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
       return;
     }
     const controller = new AbortController();
-    void organizationClient.list(controller.signal)
+    void organizationsClient.listActiveOptions(controller.signal)
       .then((value) => {
-        setOrganizations(value.filter((item) => item.status === "active").sort((left, right) => left.path.localeCompare(right.path)));
+        setOrganizations(value);
         setOrganizationFailure(false);
       })
       .catch(() => {
         if (!controller.signal.aborted) setOrganizationFailure(true);
       });
     return () => controller.abort();
-  }, [mayLoadOrganizations, organizationClient]);
+  }, [mayLoadOrganizations, organizationsClient]);
 
   const organizationNames = useMemo(() => new Map(organizations.map((item) => [item.organizationUnitId, item.name])), [organizations]);
+  const memberNames = useMemo(() => new Map(page.items.map((item) => [item.userId, item.name])), [page.items]);
   const openDetails = (member: Member) => setSelected(member);
   const columns = useMemo<ColumnDef<Member>[]>(() => [
     {
@@ -218,12 +241,12 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
   };
 
   return (
-    <main className="pi-page" lang={i18n.locale}>
+    <main className="pi-page" lang={i18n.locale} data-product-list-page>
       <header className="pi-page-header">
         <div><p className="pi-eyebrow">Praxis Identity</p><h1>{i18n.text("membersTitle")}</h1><p className="pi-page-description">{i18n.text("membersDescription")}</p></div>
         <div className="pi-heading-actions">
-          <Button disabled={!mayCreate || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("direct")} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined}><Plus aria-hidden="true" size={17} />{i18n.text("createMemberDirectly")}</Button>
-          <Button variant="primary" disabled={!mayInvite || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("invite")} title={!mayInvite ? i18n.text("permissionDeniedAction") : undefined}><MailPlus aria-hidden="true" size={17} />{i18n.text("inviteMember")}</Button>
+          <Button disabled={!mayCreate || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("direct")} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create"><Plus aria-hidden="true" size={17} />{i18n.text("createMemberDirectly")}</Button>
+          <Button variant="primary" disabled={!mayInvite || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("invite")} title={!mayInvite ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create"><MailPlus aria-hidden="true" size={17} />{i18n.text("inviteMember")}</Button>
         </div>
       </header>
 
@@ -233,23 +256,23 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
         <span className="pi-read-only"><UserRound aria-hidden="true" size={14} />{i18n.text("humanAccountsOnly")}</span>
       </section>
 
-      {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><button onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</button></div> : null}
+      {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><Button unstyled onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</Button></div> : null}
       {actionFailure ? <div className="pi-inline-error pi-page-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{memberFailureMessage(actionFailure, i18n)}</div> : null}
       {organizationFailure ? <div className="pi-inline-error pi-page-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{i18n.text("memberOrganizationsUnavailable")}</div> : null}
 
-      <section className="pi-workspace" aria-label={i18n.text("membersTitle")}>
-        <div className="pi-toolbar">
-          <form className="pi-search" onSubmit={applySearch}>
+      <section className="pi-workspace" aria-label={i18n.text("membersTitle")} data-product-list-primary>
+        <div className="pi-toolbar" data-product-list-query>
+          <form className="pi-search" role="search" onSubmit={applySearch}>
             <span className="pi-sr-only">{i18n.text("memberSearchLabel")}</span>
             <Search aria-hidden="true" size={16} />
-            <input value={searchInput} maxLength={256} onChange={(event) => setSearchInput(event.target.value)} placeholder={i18n.text("memberSearchPlaceholder")} aria-label={i18n.text("memberSearchLabel")} />
+            <Input unstyled value={searchInput} maxLength={256} onChange={(event) => setSearchInput(event.target.value)} placeholder={i18n.text("memberSearchPlaceholder")} aria-label={i18n.text("memberSearchLabel")} />
           </form>
           <label className="pi-filter">
             <span>{i18n.text("memberStatusFilter")}</span>
             <Select value={status} onChange={(event) => { setStatus(event.target.value as typeof status); setCursor(undefined); setCursorHistory([]); }}>
-              <option value="all">{i18n.text("allMemberStatuses")}</option>
-              <option value="active">{i18n.text("active")}</option>
-              <option value="disabled">{i18n.text("memberDisabledStatus")}</option>
+              <SelectOption value="all">{i18n.text("allMemberStatuses")}</SelectOption>
+              <SelectOption value="active">{i18n.text("active")}</SelectOption>
+              <SelectOption value="disabled">{i18n.text("memberDisabledStatus")}</SelectOption>
             </Select>
           </label>
           <span className="pi-current-page">{i18n.text("memberCount", { visible: page.items.length, total: page.total })}</span>
@@ -260,31 +283,42 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
           {loadState === "loading" ? <MemberState kind="loading" title={i18n.text("membersLoading")} /> : null}
           {loadState === "denied" ? <MemberState kind="error" title={i18n.text("membersForbidden")} /> : null}
           {loadState === "error" ? <MemberState kind="error" title={memberFailureMessage(failure, i18n)} action={<Button onClick={() => setRefreshRevision((value) => value + 1)}>{i18n.text("retry")}</Button>} /> : null}
-          {loadState === "ready" && page.items.length === 0 ? <MemberState kind="empty" title={search || status !== "all" ? i18n.text("memberNoMatchesTitle") : i18n.text("memberEmptyTitle")} body={search || status !== "all" ? i18n.text("memberNoMatchesBody") : i18n.text("memberEmptyBody")} action={!search && status === "all" && mayInvite ? <Button variant="primary" onClick={() => setCreationMode("invite")}>{i18n.text("inviteMember")}</Button> : undefined} /> : null}
+          {loadState === "ready" && page.items.length === 0 ? <MemberState kind="empty" title={search || status !== "all" ? i18n.text("memberNoMatchesTitle") : i18n.text("memberEmptyTitle")} body={search || status !== "all" ? i18n.text("memberNoMatchesBody") : i18n.text("memberEmptyBody")} action={!search && status === "all" && mayInvite ? <Button variant="primary" onClick={() => setCreationMode("invite")} data-product-list-editor-trigger="create">{i18n.text("inviteMember")}</Button> : undefined} /> : null}
           {loadState === "ready" && page.items.length > 0 ? (
             <>
               <table className="pi-table">
                 <thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead>
                 <tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.userId} tabIndex={0} onClick={() => openDetails(row.original)} onKeyDown={(event) => { if (event.key === "Enter") openDetails(row.original); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody>
               </table>
-              <div className="pi-mobile-list">{page.items.map((member) => <button className="pi-mobile-card" key={member.userId} onClick={() => openDetails(member)}><span><strong>{member.name}</strong><MemberStatusBadge status={member.status} i18n={i18n} /></span><small>{member.email}</small><small>{member.organizationId ? organizationNames.get(member.organizationId) ?? member.organizationId : i18n.text("notAssigned")}</small></button>)}</div>
+              <div className="pi-mobile-list">{page.items.map((member) => <Button unstyled className="pi-mobile-card" key={member.userId} onClick={() => openDetails(member)}><span><strong>{member.name}</strong><MemberStatusBadge status={member.status} i18n={i18n} /></span><small>{member.email}</small><small>{member.organizationId ? organizationNames.get(member.organizationId) ?? member.organizationId : i18n.text("notAssigned")}</small></Button>)}</div>
             </>
           ) : null}
         </div>
-        {loadState === "ready" && (cursorHistory.length > 0 || page.hasNext) ? <div className="pi-pagination"><span>{i18n.text("pageNumber", { page: cursorHistory.length + 1 })}</span><div><Button disabled={cursorHistory.length === 0} onClick={() => { const history = [...cursorHistory]; setCursor(history.pop()); setCursorHistory(history); }}><ChevronLeft aria-hidden="true" size={16} />{i18n.text("previousPage")}</Button><Button disabled={!page.hasNext || !page.nextCursor} onClick={() => { setCursorHistory((history) => [...history, cursor]); setCursor(page.nextCursor); }}>{i18n.text("nextPage")}<ChevronRight aria-hidden="true" size={16} /></Button></div></div> : null}
+        {loadState === "ready" ? <div className="pi-pagination"><span>{i18n.text("pageNumber", { page: cursorHistory.length + 1 })}</span><div><Button disabled={cursorHistory.length === 0} onClick={() => { const history = [...cursorHistory]; setCursor(history.pop()); setCursorHistory(history); }}><ChevronLeft aria-hidden="true" size={16} />{i18n.text("previousPage")}</Button><Button disabled={!page.hasNext || !page.nextCursor} onClick={() => { setCursorHistory((history) => [...history, cursor]); setCursor(page.nextCursor); }}>{i18n.text("nextPage")}<ChevronRight aria-hidden="true" size={16} /></Button></div></div> : null}
       </section>
 
       <MemberDrawer
         member={selected}
         organizationName={selected?.organizationId ? organizationNames.get(selected.organizationId) : undefined}
+        supportOrganizationName={selected?.supportOrganizationId ? organizationNames.get(selected.supportOrganizationId) : undefined}
+        managerName={selected?.managerUserId ? memberNames.get(selected.managerUserId) : undefined}
         i18n={i18n}
         canResend={mayResend}
         canChangeStatus={selected?.status === "active" ? mayDisable : mayEnable}
+        canManageRoles={mayListRoles}
+        canManageScopeContext={mayManageScopeContext}
+        canManageSecurity={mayViewSecurity}
         actionBusy={preparingAction}
         onClose={() => setSelected(undefined)}
         onResend={(member) => setResendTarget(member)}
         onStatus={(member) => void prepareStatus(member)}
+        onRoles={(member) => { setSelected(undefined); setRoleTarget(member); }}
+        onScopeContext={(member) => { setSelected(undefined); setScopeTarget(member); }}
+        onSecurity={(member) => { setSelected(undefined); setSecurityTarget(member); }}
       />
+      <MemberRolesDialog member={roleTarget} client={client} i18n={i18n} canAssign={mayAssignRoles} canRevoke={mayRevokeRoles} onClose={() => setRoleTarget(undefined)} />
+      <MemberScopeContextDialog member={scopeTarget} client={client} organizations={organizations} i18n={i18n} onClose={() => setScopeTarget(undefined)} onSaved={() => { setScopeTarget(undefined); setNotice(i18n.text("memberScopeContextSaved")); resetFirstPage(); }} />
+      <MemberSecurityDialog member={securityTarget} client={client} i18n={i18n} canRevoke={mayRevokeFactor} onClose={() => setSecurityTarget(undefined)} onRevoked={() => setNotice(i18n.text("memberSecurityRevokeSuccess"))} />
       <MemberEditor mode={creationMode} organizations={organizations} i18n={i18n} onClose={() => setCreationMode(undefined)} onSave={saveMember} />
       <MemberStatusDialog value={statusDialog} i18n={i18n} onClose={() => setStatusDialog(undefined)} onConfirm={() => void changeStatus()} />
       <ResendDialog member={resendTarget} i18n={i18n} onClose={() => setResendTarget(undefined)} onConfirm={() => void resendInvitation()} />
@@ -322,40 +356,432 @@ function MemberEditor({ mode, organizations, i18n, onClose, onSave }: { mode?: C
   };
   return (
     <Dialog open={Boolean(mode)} onOpenChange={(open) => { if (!open && !submitting) onClose(); }}>
-      {mode ? <DialogContent title={i18n.text(mode === "invite" ? "inviteMemberTitle" : "createMemberTitle")} description={i18n.text(mode === "invite" ? "inviteMemberDescription" : "createMemberDescription")} closeLabel={i18n.text("close")}>
-        <form className="pi-form" onSubmit={submit}>
-          {mode === "direct" ? <div className="pi-sensitive-note"><KeyRound aria-hidden="true" size={18} /><span><strong>{i18n.text("directCreateWarningTitle")}</strong><small>{i18n.text("directCreateWarningBody")}</small></span></div> : null}
-          <div className="pi-form-grid">
+      {mode ? <DialogContent title={i18n.text(mode === "invite" ? "inviteMemberTitle" : "createMemberTitle")} description={i18n.text(mode === "invite" ? "inviteMemberDescription" : "createMemberDescription")} closeLabel={i18n.text("close")} editor="create">
+        <form className="pi-form pi-dialog-editor-form" onSubmit={submit}>
+          <div className="pi-dialog-scroll" data-product-list-editor-scroll>
+            {mode === "direct" ? <div className="pi-sensitive-note"><KeyRound aria-hidden="true" size={18} /><span><strong>{i18n.text("directCreateWarningTitle")}</strong><small>{i18n.text("directCreateWarningBody")}</small></span></div> : null}
+            <div className="pi-form-grid">
             <Field label={i18n.text("memberName")} help={i18n.text("memberNameHelp")} error={errors.name} htmlFor="pi-member-name"><Input id="pi-member-name" autoFocus value={value.name} maxLength={256} onChange={(event) => update("name", event.target.value)} /></Field>
             <Field label={i18n.text("memberEmail")} help={i18n.text("memberEmailHelp")} error={errors.email} htmlFor="pi-member-email"><Input id="pi-member-email" type="email" value={value.email} maxLength={320} onChange={(event) => update("email", event.target.value)} /></Field>
-            <Field label={i18n.text("memberOrganization")} help={i18n.text("memberOrganizationHelp")} error={errors.organizationId} htmlFor="pi-member-org"><Select id="pi-member-org" value={value.organizationId} onChange={(event) => update("organizationId", event.target.value)}><option value="">{i18n.text("selectOrganization")}</option>{organizations.map((organization) => <option key={organization.organizationUnitId} value={organization.organizationUnitId}>{"—".repeat(Math.min(organization.depth, 6))} {organization.name} · {organization.code}</option>)}</Select></Field>
-            <Field label={i18n.text("memberWorkerType")} help={i18n.text("memberWorkerTypeHelp")} htmlFor="pi-member-worker-type"><Select id="pi-member-worker-type" value={value.workerType} onChange={(event) => update("workerType", event.target.value as MemberWorkerType)}>{memberWorkerTypes.map((workerType) => <option key={workerType} value={workerType}>{i18n.text(memberWorkerTypeMessage(workerType))}</option>)}</Select></Field>
+            <Field label={i18n.text("memberOrganization")} help={i18n.text("memberOrganizationHelp")} error={errors.organizationId} htmlFor="pi-member-org"><Select id="pi-member-org" value={value.organizationId} onChange={(event) => update("organizationId", event.target.value)}><SelectOption value="">{i18n.text("selectOrganization")}</SelectOption>{organizations.map((organization) => <SelectOption key={organization.organizationUnitId} value={organization.organizationUnitId}>{"—".repeat(Math.min(organization.depth, 6))} {organization.name} · {organization.code}</SelectOption>)}</Select></Field>
+            <Field label={i18n.text("memberWorkerType")} help={i18n.text("memberWorkerTypeHelp")} htmlFor="pi-member-worker-type"><Select id="pi-member-worker-type" value={value.workerType} onChange={(event) => update("workerType", event.target.value as MemberWorkerType)}>{memberWorkerTypes.map((workerType) => <SelectOption key={workerType} value={workerType}>{i18n.text(memberWorkerTypeMessage(workerType))}</SelectOption>)}</Select></Field>
             <Field label={i18n.text("memberWorkerNumber")} help={i18n.text("memberWorkerNumberHelp")} error={errors.workerNumber} htmlFor="pi-member-worker-number"><Input id="pi-member-worker-number" value={value.workerNumber ?? ""} maxLength={128} onChange={(event) => update("workerNumber", event.target.value || undefined)} /></Field>
-            <Field label={i18n.text("memberLocale")} help={i18n.text("memberLocaleHelp")} htmlFor="pi-member-locale"><Select id="pi-member-locale" value={value.locale} onChange={(event) => update("locale", event.target.value as MemberInput["locale"])}><option value="en-US">English</option><option value="zh-CN">简体中文</option><option value="ja-JP">日本語</option></Select></Field>
+            <Field label={i18n.text("memberLocale")} help={i18n.text("memberLocaleHelp")} htmlFor="pi-member-locale"><Select id="pi-member-locale" value={value.locale} onChange={(event) => update("locale", event.target.value as MemberInput["locale"])}><SelectOption value="en-US">English</SelectOption><SelectOption value="zh-CN">简体中文</SelectOption><SelectOption value="ja-JP">日本語</SelectOption></Select></Field>
+            </div>
+            {failure ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{memberFailureMessage(failure, i18n)}</div> : null}
           </div>
-          {failure ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{memberFailureMessage(failure, i18n)}</div> : null}
-          <div className="pi-dialog-actions"><Button type="button" onClick={onClose} disabled={submitting}>{i18n.text("cancel")}</Button><Button type="submit" variant="primary" disabled={submitting}>{submitting ? i18n.text("savingMember") : i18n.text(mode === "invite" ? "sendInvitation" : "createMemberDirectly")}</Button></div>
+          <div className="pi-dialog-actions" data-product-list-editor-actions><Button type="button" onClick={onClose} disabled={submitting} data-product-list-editor-cancel>{i18n.text("cancel")}</Button><Button type="submit" variant="primary" disabled={submitting} data-product-list-editor-submit>{submitting ? i18n.text("savingMember") : i18n.text(mode === "invite" ? "sendInvitation" : "createMemberDirectly")}</Button></div>
         </form>
       </DialogContent> : null}
     </Dialog>
   );
 }
 
-function MemberDrawer({ member, organizationName, i18n, canResend, canChangeStatus, actionBusy, onClose, onResend, onStatus }: { member?: Member; organizationName?: string; i18n: Translator; canResend: boolean; canChangeStatus: boolean; actionBusy: boolean; onClose(): void; onResend(member: Member): void; onStatus(member: Member): void }) {
+function MemberDrawer({ member, organizationName, supportOrganizationName, managerName, i18n, canResend, canChangeStatus, canManageRoles, canManageScopeContext, canManageSecurity, actionBusy, onClose, onResend, onStatus, onRoles, onScopeContext, onSecurity }: { member?: Member; organizationName?: string; supportOrganizationName?: string; managerName?: string; i18n: Translator; canResend: boolean; canChangeStatus: boolean; canManageRoles: boolean; canManageScopeContext: boolean; canManageSecurity: boolean; actionBusy: boolean; onClose(): void; onResend(member: Member): void; onStatus(member: Member): void; onRoles(member: Member): void; onScopeContext(member: Member): void; onSecurity(member: Member): void }) {
   return <Dialog open={Boolean(member)} onOpenChange={(open) => { if (!open) onClose(); }}>{member ? <DialogContent kind="drawer" title={member.name} description={member.email} closeLabel={i18n.text("close")}>
     <div className="pi-drawer-body">
       <MemberStatusBadge status={member.status} i18n={i18n} />
       <Definition label={i18n.text("memberIdentifier")} value={member.userId} code />
       <Definition label={i18n.text("memberOrganization")} value={organizationName ?? member.organizationId ?? i18n.text("notAssigned")} />
       {member.organizationId ? <Definition label={i18n.text("organizationIdentifier")} value={member.organizationId} code /> : null}
+      <Definition label={i18n.text("memberSupportOrganization")} value={supportOrganizationName ?? member.supportOrganizationId ?? i18n.text("notAssigned")} />
+      <Definition label={i18n.text("memberManager")} value={managerName ?? member.managerUserId ?? i18n.text("notAssigned")} />
       <Definition label={i18n.text("memberWorkerType")} value={i18n.text(memberWorkerTypeMessage(member.workerType))} />
       <Definition label={i18n.text("memberWorkerNumber")} value={member.workerNumber ?? i18n.text("notAssigned")} code={Boolean(member.workerNumber)} />
       <Definition label={i18n.text("memberLocale")} value={member.locale ?? i18n.text("notAssigned")} />
       <Definition label={i18n.text("created")} value={i18n.date(member.createdAtMillis)} />
       <Definition label={i18n.text("updated")} value={i18n.date(member.updatedAtMillis)} />
     </div>
-    {canResend || canChangeStatus ? <div className="pi-drawer-actions">{canResend ? <Button onClick={() => onResend(member)}><MailPlus aria-hidden="true" size={16} />{i18n.text("resendInvitation")}</Button> : null}{canChangeStatus ? <Button variant={member.status === "active" ? "danger" : "primary"} disabled={actionBusy} onClick={() => onStatus(member)}>{member.status === "active" ? i18n.text("disableMember") : i18n.text("enableMember")}</Button> : null}</div> : null}
+    {canResend || canChangeStatus || canManageRoles || canManageScopeContext || canManageSecurity ? <div className="pi-drawer-actions">{canManageSecurity ? <Button onClick={() => onSecurity(member)}><KeyRound aria-hidden="true" size={16} />{i18n.text("manageMemberSecurity")}</Button> : null}{canManageScopeContext ? <Button onClick={() => onScopeContext(member)}><Building2 aria-hidden="true" size={16} />{i18n.text("manageMemberScopeContext")}</Button> : null}{canManageRoles ? <Button onClick={() => onRoles(member)}><ShieldCheck aria-hidden="true" size={16} />{i18n.text("manageMemberRoles")}</Button> : null}{canResend ? <Button onClick={() => onResend(member)}><MailPlus aria-hidden="true" size={16} />{i18n.text("resendInvitation")}</Button> : null}{canChangeStatus ? <Button variant={member.status === "active" ? "danger" : "primary"} disabled={actionBusy} onClick={() => onStatus(member)}>{member.status === "active" ? i18n.text("disableMember") : i18n.text("enableMember")}</Button> : null}</div> : null}
   </DialogContent> : null}</Dialog>;
+}
+
+function MemberSecurityDialog({ member, client, i18n, canRevoke, onClose, onRevoked }: { member?: Member; client: ReturnType<typeof memberClient>; i18n: Translator; canRevoke: boolean; onClose(): void; onRevoked(): void }) {
+  const [profile, setProfile] = useState<MemberSecurityProfile>();
+  const [state, setState] = useState<LoadState>("loading");
+  const [failure, setFailure] = useState<ApiFailure>();
+  const [revision, setRevision] = useState(0);
+  const [target, setTarget] = useState<MemberSecurityFactor>();
+  const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<{ key: string; state: string; expiresAt: number }>();
+  const [code, setCode] = useState("");
+  const [verificationFailure, setVerificationFailure] = useState<ApiFailure>();
+  const verificationInput = useRef<HTMLInputElement>(null);
+  const resetVerification = () => { setChallenge(undefined); setCode(""); setVerificationFailure(undefined); };
+  const closeRevocation = () => { resetVerification(); setTarget(undefined); };
+  useEffect(() => { if (challenge && !busy) verificationInput.current?.focus(); }, [challenge, busy]);
+
+  useEffect(() => {
+    if (!member) {
+      setProfile(undefined);
+      setTarget(undefined);
+      setFailure(undefined);
+      resetVerification();
+      return;
+    }
+    const controller = new AbortController();
+    setState("loading");
+    setFailure(undefined);
+    void client.securityProfile(member.userId, controller.signal)
+      .then((value) => {
+        if (controller.signal.aborted) return;
+        setProfile(value);
+        setState("ready");
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        const next = asApiFailure(error);
+        setFailure(next);
+        setState(next.status === 403 ? "denied" : "error");
+      });
+    return () => controller.abort();
+  }, [client, member, revision]);
+
+  const revoke = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!member || !target || target.status !== "active" || !canRevoke) return;
+    if (challenge && challenge.expiresAt <= Date.now()) {
+      resetVerification();
+      setVerificationFailure(new ApiFailure(403, "member_factor_assurance_expired"));
+      return;
+    }
+    if (challenge && !/^[0-9]{6}$/.test(code)) return;
+    setBusy(true);
+    setVerificationFailure(undefined);
+    try {
+      if (!challenge) {
+        const key = crypto.randomUUID();
+        setChallenge({ key, ...await client.beginFactorRevocation(member.userId, target.factorId, key) });
+        return;
+      }
+      setCode("");
+      await client.revokeFactor(member.userId, target.factorId, { key: challenge.key, state: challenge.state, code });
+      closeRevocation();
+      setRevision((value) => value + 1);
+      onRevoked();
+    } catch (error) {
+      setVerificationFailure(asApiFailure(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <Dialog open={Boolean(member)} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>{member ? <DialogContent kind="wide" title={i18n.text("memberSecurityTitle")} description={i18n.text("memberSecurityDescription", { name: member.name })} closeLabel={i18n.text("close")}>
+    {state === "loading" ? <MemberState kind="loading" title={i18n.text("memberSecurityLoading")} /> : null}
+    {state === "denied" ? <MemberState kind="error" title={i18n.text("memberSecurityForbidden")} body={i18n.text("memberSecurityForbiddenBody")} /> : null}
+    {state === "error" ? <MemberState kind="error" title={memberSecurityFailureMessage(failure, i18n)} action={<Button onClick={() => setRevision((value) => value + 1)}>{i18n.text("retry")}</Button>} /> : null}
+    {state === "ready" && profile ? <>
+      <div className="pi-access-facts">
+        <Fact label={i18n.text("memberSecurityMFA")} value={i18n.text(profile.mfaEnabled ? "memberSecurityMFAEnabled" : "memberSecurityMFADisabled")} />
+        <Fact label={i18n.text("memberSecurityActiveSessions")} value={String(profile.activeSessions)} />
+        <Fact label={i18n.text("memberSecurityExternalAccounts")} value={String(profile.externalAccountCount)} />
+        <Fact label={i18n.text("memberSecurityAccountState")} value={i18n.text(profile.locked ? "memberSecurityLocked" : "memberSecurityUnlocked")} />
+      </div>
+      <section className="pi-detail-section">
+        <div className="pi-section-heading"><div><h3>{i18n.text("memberSecurityCredential")}</h3><p>{i18n.text("memberSecurityCredentialHelp")}</p></div></div>
+        {profile.credential ? <div className="pi-detail-grid"><Fact label={i18n.text("memberSecurityPasswordUpdated")} value={profile.credential.passwordUpdatedAtMillis ? i18n.date(profile.credential.passwordUpdatedAtMillis) : i18n.text("never")} /><Fact label={i18n.text("memberSecurityLastLogin")} value={profile.credential.lastLoginAtMillis ? i18n.date(profile.credential.lastLoginAtMillis) : i18n.text("never")} /><Fact label={i18n.text("memberSecurityPasswordChange")} value={i18n.text(profile.credential.mustChangePassword ? "memberSecurityRequired" : "memberSecurityNotRequired")} /></div> : <p>{i18n.text("memberSecurityCredentialUnavailable")}</p>}
+      </section>
+      <section className="pi-detail-section">
+        <div className="pi-section-heading"><div><h3>{i18n.text("memberSecurityFactors")}</h3><p>{i18n.text("memberSecurityFactorsHelp")}</p></div></div>
+        {profile.factors.length === 0 ? <MemberState kind="empty" title={i18n.text("memberSecurityNoFactors")} body={i18n.text("memberSecurityNoFactorsBody")} /> : (
+          <ul className="pi-member-factors" role="list">
+            {profile.factors.map((factor) => {
+              const type = i18n.text(memberSecurityFactorTypeKey(factor.type));
+              const active = factor.status === "active";
+              return <li className="pi-member-factor" key={factor.factorId}>
+                <div className="pi-member-factor-name">
+                  <strong>{factor.label || type}</strong>
+                  <small>{factor.label ? type : null}{factor.label && factor.provider ? " · " : null}{factor.provider}</small>
+                </div>
+                <Badge tone={active ? "success" : "neutral"}>{i18n.text(active ? "active" : "revoked")}</Badge>
+                <Fact label={i18n.text("memberSecurityVerified")} value={factor.verifiedAtMillis ? i18n.date(factor.verifiedAtMillis) : i18n.text("never")} />
+                {active ? <Button variant="danger" disabled={!canRevoke || busy} title={!canRevoke ? i18n.text("permissionDeniedAction") : undefined} onClick={() => setTarget(factor)}><Trash2 aria-hidden="true" size={15} />{i18n.text("memberSecurityRevokeFactor")}</Button> : null}
+              </li>;
+            })}
+          </ul>
+        )}
+      </section>
+      <div className="pi-device-boundary"><ShieldCheck aria-hidden="true" size={18} /><p>{i18n.text("memberSecurityBoundary")}</p></div>
+      {failure ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{memberSecurityFailureMessage(failure, i18n)}</div> : null}
+      <div className="pi-dialog-actions"><Button onClick={onClose} disabled={busy}>{i18n.text("close")}</Button></div>
+    </> : null}
+    <AlertDialog open={Boolean(target)} onOpenChange={(open) => { if (!open && !busy) closeRevocation(); }}>
+      {target ? <AlertDialogContent title={i18n.text("memberSecurityRevokeTitle")} description={i18n.text("memberSecurityRevokeDescription", { factor: target.label || i18n.text(memberSecurityFactorTypeKey(target.type)), name: member.name })}>
+        <form className="pi-form" onSubmit={(event) => void revoke(event)}>
+          <div className="pi-impact-key"><KeyRound aria-hidden="true" size={17} /><strong>{target.label || i18n.text(memberSecurityFactorTypeKey(target.type))}</strong><code>{target.factorId}</code><small>{i18n.text("memberSecurityRevokeImpact")}</small></div>
+          {challenge ? <div className="pi-delegation-verification">
+            <Field label={i18n.text("accessAssuranceCode")} help={i18n.text("memberFactorVerificationHelp")} htmlFor="member-factor-revocation-code">
+              <Input ref={verificationInput} id="member-factor-revocation-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} disabled={busy} value={code} onChange={(event) => setCode(event.target.value.replace(/[^0-9]/g, ""))} />
+            </Field>
+            <Button type="button" disabled={busy} onClick={resetVerification}>{i18n.text("accessAssuranceRestart")}</Button>
+          </div> : null}
+          {verificationFailure ? <div className="pi-inline-error" role="alert">{memberSecurityFailureMessage(verificationFailure, i18n)}</div> : null}
+          <div className="pi-dialog-actions"><AlertDialogCancel asChild><Button type="button" disabled={busy}>{i18n.text("cancel")}</Button></AlertDialogCancel>
+            <Button variant="danger" type="submit" disabled={busy || Boolean(challenge && !/^[0-9]{6}$/.test(code))}>
+              {i18n.text(busy ? "memberSecurityRevoking" : challenge ? "memberSecurityConfirmRevoke" : "delegationContinueVerification")}
+            </Button></div>
+        </form>
+      </AlertDialogContent> : null}
+    </AlertDialog>
+  </DialogContent> : null}</Dialog>;
+}
+
+function MemberScopeContextDialog({ member, client, organizations, i18n, onClose, onSaved }: { member?: Member; client: ReturnType<typeof memberClient>; organizations: OrganizationUnit[]; i18n: Translator; onClose(): void; onSaved(member: Member): void }) {
+  const [snapshot, setSnapshot] = useState<Member>();
+  const [schemaHash, setSchemaHash] = useState("");
+  const [managers, setManagers] = useState<Member[]>([]);
+  const [value, setValue] = useState<MemberScopeContextInput>({ organizationId: "" });
+  const [reason, setReason] = useState("");
+  const [verifiedPreview, setVerifiedPreview] = useState<MemberScopeContextPreview>();
+  const [impactSnapshot, setImpactSnapshot] = useState<string>();
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<ApiFailure>();
+
+  useEffect(() => {
+    if (!member) {
+      setSnapshot(undefined);
+      setSchemaHash("");
+      setManagers([]);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    setFailure(undefined);
+    setVerifiedPreview(undefined);
+    setImpactSnapshot(undefined);
+    setReason("");
+    void Promise.all([client.scopeContextSnapshot(member.userId, controller.signal), client.listActiveOptions(controller.signal)])
+      .then(([current, options]) => {
+        if (controller.signal.aborted) return;
+        setSnapshot(current.member);
+        setSchemaHash(current.schemaHash);
+        setValue(memberScopeContext(current.member));
+        setManagers(options.filter((option) => option.userId !== member.userId));
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setFailure(asApiFailure(error));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [client, member]);
+
+  const organizationNames = useMemo(() => new Map(organizations.map((item) => [item.organizationUnitId, item.name])), [organizations]);
+  const managerNames = useMemo(() => new Map(managers.map((item) => [item.userId, item.name])), [managers]);
+  const draftSnapshot = memberScopeContextSnapshot(value);
+  const currentSnapshot = snapshot ? memberScopeContextSnapshot(memberScopeContext(snapshot)) : "";
+  const changed = currentSnapshot !== "" && draftSnapshot !== currentSnapshot;
+  const impact = verifiedPreview?.impact;
+  const impactCurrent = verifiedPreview !== undefined && verifiedPreview.preview.expires_at_ms > Date.now() && impactSnapshot === draftSnapshot;
+  const valid = organizations.some((item) => item.organizationUnitId === value.organizationId) &&
+    (!value.supportOrganizationId || organizations.some((item) => item.organizationUnitId === value.supportOrganizationId)) &&
+    (!value.managerUserId || managers.some((item) => item.userId === value.managerUserId));
+
+  const update = <Key extends keyof MemberScopeContextInput>(key: Key, next: MemberScopeContextInput[Key]) => {
+    setValue((current) => ({ ...current, [key]: next || undefined }));
+    setVerifiedPreview(undefined);
+    setImpactSnapshot(undefined);
+  };
+  const preview = async () => {
+    if (!member || !changed || !valid || !schemaHash || busy) return;
+    const requestedSnapshot = draftSnapshot;
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      const next = await client.previewScopeContext(member.userId, value, schemaHash);
+      setVerifiedPreview(next);
+      setImpactSnapshot(requestedSnapshot);
+    } catch (error) {
+      setVerifiedPreview(undefined);
+      setImpactSnapshot(undefined);
+      setFailure(asApiFailure(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = async () => {
+    if (!member || !verifiedPreview || !impactCurrent || !impact?.scopeRevisionWillChange || !valid || !plainText(reason, 3, 512) || busy) return;
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      const result = await client.updateScopeContext(member.userId, { ...value, businessReason: reason.trim(), preview: verifiedPreview.preview });
+      onSaved(result.member);
+    } catch (error) {
+      const failure = asApiFailure(error);
+      if (failure.status === 409 || failure.status === 412) setVerifiedPreview(undefined);
+      setFailure(failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <Dialog open={Boolean(member)} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+    {member ? <DialogContent kind="wide" title={i18n.text("memberScopeContextTitle", { name: member.name })} description={i18n.text("memberScopeContextDescription")} closeLabel={i18n.text("close")}>
+      <div className="pi-form">
+        {loading ? <MemberState kind="loading" title={i18n.text("memberScopeContextLoading")} /> : <>
+          <div className="pi-sensitive-note"><ShieldCheck aria-hidden="true" size={18} /><span><strong>{i18n.text("memberScopeAuthorityTitle")}</strong><small>{i18n.text("memberScopeAuthorityBody")}</small></span></div>
+          <div className="pi-form-grid">
+            <Field label={i18n.text("memberOrganization")} help={i18n.text("memberScopeOrganizationHelp")} htmlFor="member-scope-org"><Select id="member-scope-org" value={value.organizationId} onChange={(event) => update("organizationId", event.target.value)}><SelectOption value="">{i18n.text("selectOrganization")}</SelectOption>{organizations.map((organization) => <SelectOption key={organization.organizationUnitId} value={organization.organizationUnitId}>{organization.name} · {organization.code}</SelectOption>)}</Select></Field>
+            <Field label={i18n.text("memberSupportOrganization")} help={i18n.text("memberSupportOrganizationHelp")} htmlFor="member-scope-support"><Select id="member-scope-support" value={value.supportOrganizationId ?? ""} onChange={(event) => update("supportOrganizationId", event.target.value)}><SelectOption value="">{i18n.text("notAssigned")}</SelectOption>{organizations.map((organization) => <SelectOption key={organization.organizationUnitId} value={organization.organizationUnitId}>{organization.name} · {organization.code}</SelectOption>)}</Select></Field>
+            <Field label={i18n.text("memberManager")} help={i18n.text("memberManagerHelp")} htmlFor="member-scope-manager"><Select id="member-scope-manager" value={value.managerUserId ?? ""} onChange={(event) => update("managerUserId", event.target.value)}><SelectOption value="">{i18n.text("notAssigned")}</SelectOption>{managers.map((manager) => <SelectOption key={manager.userId} value={manager.userId}>{manager.name} · {manager.email}</SelectOption>)}</Select></Field>
+          </div>
+          <section className="pi-role-impact-preview">
+            <header><div><strong>{i18n.text("memberScopeImpactTitle")}</strong><span>{i18n.text("memberScopeImpactHelp")}</span></div><Button disabled={busy || !changed || !valid} onClick={() => void preview()}><ShieldCheck size={16} />{i18n.text(impactCurrent ? "refreshImpact" : "previewImpact")}</Button></header>
+            {impactCurrent && impact ? <><div className="pi-impact-grid"><Fact label={i18n.text("memberScopeRevisionChange")} value={i18n.text(impact.scopeRevisionWillChange ? "yes" : "no")} /><Fact label={i18n.text("memberScopeSessionImpact")} value={i18n.text(impact.sessionsRequireReauthorization ? "yes" : "no")} /><Fact label={i18n.text("memberScopeReportingImpact")} value={String(impact.affectedReportingUserCount)} /></div><div className="pi-form-grid"><Definition label={i18n.text("memberScopeCurrentOrganization")} value={organizationNames.get(impact.current.organizationId) ?? impact.current.organizationId} /><Definition label={i18n.text("memberScopeProposedOrganization")} value={organizationNames.get(impact.proposed.organizationId) ?? impact.proposed.organizationId} /><Definition label={i18n.text("memberScopeProposedManager")} value={impact.proposed.managerUserId ? managerNames.get(impact.proposed.managerUserId) ?? impact.proposed.managerUserId : i18n.text("notAssigned")} /></div></> : <p className="pi-muted">{changed ? i18n.text("memberScopePreviewRequired") : i18n.text("memberScopeNoChanges")}</p>}
+          </section>
+          <Field label={i18n.text("businessReason")} help={i18n.text("memberScopeReasonHelp")} htmlFor="member-scope-reason"><Textarea id="member-scope-reason" maxLength={512} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
+        </>}
+        {failure ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{memberFailureMessage(failure, i18n)}</div> : null}
+        <div className="pi-dialog-actions"><Button onClick={onClose} disabled={busy}>{i18n.text("cancel")}</Button><Button variant="primary" disabled={loading || busy || !impactCurrent || !impact?.scopeRevisionWillChange || !valid || !plainText(reason, 3, 512)} onClick={() => void save()}>{busy ? i18n.text("savingMemberScopeContext") : i18n.text("saveMemberScopeContext")}</Button></div>
+      </div>
+    </DialogContent> : null}
+  </Dialog>;
+}
+
+function MemberRolesDialog({ member, client, i18n, canAssign, canRevoke, onClose }: { member?: Member; client: ReturnType<typeof memberClient>; i18n: Translator; canAssign: boolean; canRevoke: boolean; onClose(): void }) {
+  const [assignments, setAssignments] = useState<MemberRoleAssignment[]>([]);
+  const [roles, setRoles] = useState<AssignableMemberRole[]>([]);
+  const [schemaHash, setSchemaHash] = useState<string>();
+  const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<ApiFailure>();
+  const [revision, setRevision] = useState(0);
+  const [roleId, setRoleId] = useState("");
+  const [reason, setReason] = useState("");
+  const [validUntil, setValidUntil] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [revokeTarget, setRevokeTarget] = useState<MemberRoleAssignment>();
+  const [revokeReason, setRevokeReason] = useState("");
+  const [revokeError, setRevokeError] = useState("");
+  const [revoking, setRevoking] = useState(false);
+
+  useEffect(() => {
+    if (!member) {
+      setAssignments([]);
+      setRoles([]);
+      setSchemaHash(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    setFailure(undefined);
+    const roleCatalog = canAssign ? client.assignableRoles(member.userId, controller.signal) : Promise.resolve([]);
+    void Promise.all([client.roleAssignments(member.userId, controller.signal), roleCatalog])
+      .then(([assignmentResult, roleItems]) => {
+        if (controller.signal.aborted) return;
+        setAssignments(assignmentResult.items);
+        setSchemaHash(assignmentResult.schemaHash);
+        setRoles(roleItems);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setFailure(asApiFailure(error));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [canAssign, client, member, revision]);
+
+  useEffect(() => {
+    if (!member) return;
+    setRoleId("");
+    setReason("");
+    setValidUntil("");
+    setFormError("");
+    setNotice("");
+    setRevokeTarget(undefined);
+    setRevokeReason("");
+    setRevokeError("");
+  }, [member]);
+
+  const activeAssignments = useMemo(() => assignments.filter(currentMemberRoleAssignment), [assignments]);
+  const activeRoleIds = useMemo(() => new Set(activeAssignments.map((assignment) => assignment.roleId)), [activeAssignments]);
+  const availableRoles = useMemo(() => roles.filter((role) => !activeRoleIds.has(role.roleId)), [activeRoleIds, roles]);
+  const roleLabels = useMemo(() => new Map(roles.map((role) => [role.roleId, role.label])), [roles]);
+
+  useEffect(() => {
+    if (!availableRoles.some((role) => role.roleId === roleId)) setRoleId(availableRoles[0]?.roleId ?? "");
+  }, [availableRoles, roleId]);
+
+  const assign = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!member || !schemaHash || !roleId || !plainText(reason, 3, 512)) {
+      setFormError(i18n.text("invalidMemberRoleForm"));
+      return;
+    }
+    let expiration: string | undefined;
+    if (validUntil) {
+      const parsed = Date.parse(validUntil);
+      if (!Number.isFinite(parsed) || parsed <= Date.now() + 5 * 60 * 1000 || parsed >= Date.now() + 366 * 24 * 60 * 60 * 1000) {
+        setFormError(i18n.text("invalidMemberRoleExpiry"));
+        return;
+      }
+      expiration = new Date(parsed).toISOString();
+    }
+    setSaving(true);
+    setFormError("");
+    try {
+      await client.assignRole(member.userId, { roleId, reason: reason.trim(), schemaHash, ...(expiration ? { validUntil: expiration } : {}) });
+      setReason("");
+      setValidUntil("");
+      setNotice(i18n.text("memberRoleAssigned"));
+      setRevision((value) => value + 1);
+    } catch (error) {
+      setFormError(memberFailureMessage(asApiFailure(error), i18n));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const revoke = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    if (!member || !revokeTarget || !plainText(revokeReason, 3, 512)) {
+      setRevokeError(i18n.text("invalidMemberRoleForm"));
+      return;
+    }
+    setRevoking(true);
+    setRevokeError("");
+    try {
+      await client.revokeRole(member.userId, revokeTarget.roleId, revokeReason);
+      setRevokeTarget(undefined);
+      setRevokeReason("");
+      setNotice(i18n.text("memberRoleRevoked"));
+      setRevision((value) => value + 1);
+    } catch (error) {
+      setRevokeError(memberFailureMessage(asApiFailure(error), i18n));
+    } finally {
+      setRevoking(false);
+    }
+  };
+
+  return <>
+    <Dialog open={Boolean(member)} onOpenChange={(open) => { if (!open && !saving && !revoking) onClose(); }}>
+      {member ? <DialogContent kind="wide" title={i18n.text("memberRolesTitle", { name: member.name })} description={i18n.text("memberRolesDescription")} closeLabel={i18n.text("close")}>
+        <div className="pi-member-role-layout">
+          {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span></div> : null}
+          {failure ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} /><span>{memberFailureMessage(failure, i18n)}</span><Button onClick={() => setRevision((value) => value + 1)}>{i18n.text("retry")}</Button></div> : null}
+          <section className="pi-detail-section" aria-busy={loading}>
+            <div className="pi-section-heading"><div><h3>{i18n.text("currentMemberRoles")}</h3><p>{i18n.text("currentMemberRolesHelp")}</p></div><Badge tone={member.status === "active" ? "success" : "neutral"}>{i18n.text(member.status === "active" ? "active" : "memberDisabledStatus")}</Badge></div>
+            {loading ? <MemberState kind="loading" title={i18n.text("memberRolesLoading")} /> : activeAssignments.length === 0 ? <p className="pi-muted">{i18n.text("noMemberRoles")}</p> : <div className="pi-role-chip-list">{activeAssignments.map((assignment) => <span className="pi-role-chip" key={`${assignment.roleId}:${assignment.source ?? ""}:${assignment.validUntil ?? assignment.expiresAt ?? ""}`}><span><strong>{roleLabels.get(assignment.roleId) ?? assignment.roleId}</strong><small>{assignment.validUntil || assignment.expiresAt ? i18n.text("memberRoleExpires", { date: i18n.date(Date.parse(assignment.validUntil ?? assignment.expiresAt ?? "")) }) : i18n.text("memberRoleNoExpiry")}</small></span>{canRevoke ? <Button unstyled aria-label={`${i18n.text("revokeRole")}: ${roleLabels.get(assignment.roleId) ?? assignment.roleId}`} onClick={() => { setRevokeTarget(assignment); setRevokeReason(""); setRevokeError(""); }}><Trash2 aria-hidden="true" size={14} /></Button> : null}</span>)}</div>}
+          </section>
+          {canAssign ? <section className="pi-detail-section"><div className="pi-section-heading"><div><h3>{i18n.text("assignMemberRole")}</h3><p>{i18n.text("assignMemberRoleHelp")}</p></div></div>{member.status !== "active" ? <p className="pi-muted">{i18n.text("memberRoleDisabledHelp")}</p> : <form className="pi-form pi-member-role-form" onSubmit={(event) => void assign(event)}><Field label={i18n.text("role")} htmlFor="member-role"><Select id="member-role" value={roleId} disabled={loading || availableRoles.length === 0} onChange={(event) => setRoleId(event.target.value)}>{availableRoles.map((role) => <SelectOption key={role.roleId} value={role.roleId}>{role.label} ({role.key})</SelectOption>)}</Select></Field><Field label={i18n.text("roleValidUntil")} help={i18n.text("roleValidUntilHelp")} htmlFor="member-role-until"><Input id="member-role-until" type="datetime-local" value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></Field><Field label={i18n.text("businessReason")} help={i18n.text("memberRoleReasonHelp")} htmlFor="member-role-reason"><Textarea id="member-role-reason" value={reason} maxLength={512} onChange={(event) => setReason(event.target.value)} /></Field>{availableRoles.length === 0 && !loading ? <p className="pi-muted">{i18n.text("noAssignableMemberRoles")}</p> : null}{formError ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{formError}</div> : null}<div className="pi-dialog-actions"><Button type="submit" variant="primary" disabled={saving || loading || availableRoles.length === 0 || !schemaHash}>{saving ? i18n.text("savingRole") : i18n.text("assignMemberRole")}</Button></div></form>}</section> : null}
+          <div className="pi-dialog-actions"><Button onClick={onClose} disabled={saving || revoking}>{i18n.text("close")}</Button></div>
+        </div>
+      </DialogContent> : null}
+    </Dialog>
+    <AlertDialog open={Boolean(revokeTarget)} onOpenChange={(open) => { if (!open && !revoking) setRevokeTarget(undefined); }}>
+      {revokeTarget ? <AlertDialogContent title={i18n.text("revokeRoleTitle")} description={i18n.text("revokeRoleDescription", { role: roleLabels.get(revokeTarget.roleId) ?? revokeTarget.roleId })}><Field label={i18n.text("businessReason")} help={i18n.text("memberRoleRevocationReasonHelp")} htmlFor="member-role-revoke-reason"><Textarea id="member-role-revoke-reason" value={revokeReason} maxLength={512} onChange={(event) => setRevokeReason(event.target.value)} /></Field>{revokeError ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{revokeError}</div> : null}<div className="pi-dialog-actions"><AlertDialogCancel asChild><Button disabled={revoking} onClick={() => setRevokeTarget(undefined)}>{i18n.text("cancel")}</Button></AlertDialogCancel><AlertDialogAction asChild><Button variant="danger" disabled={revoking} onClick={(event) => void revoke(event)}>{revoking ? i18n.text("savingRole") : i18n.text("revokeRole")}</Button></AlertDialogAction></div></AlertDialogContent> : null}
+    </AlertDialog>
+  </>;
+}
+
+function currentMemberRoleAssignment(assignment: MemberRoleAssignment): boolean {
+  if (assignment.status === "revoked" || assignment.status === "disabled" || assignment.status === "expired") return false;
+  const expiry = assignment.validUntil ?? assignment.expiresAt;
+  return expiry === undefined || Date.parse(expiry) > Date.now();
 }
 
 function MemberStatusDialog({ value, i18n, onClose, onConfirm }: { value?: { member: Member; next: MemberStatus; impact?: MemberDisableImpact }; i18n: Translator; onClose(): void; onConfirm(): void }) {
@@ -389,6 +815,10 @@ function Definition({ label, value, code = false }: { label: string; value: stri
   return <div className="pi-definition"><span className="pi-definition-label">{label}</span>{code ? <code className="pi-code">{value}</code> : <span>{value}</span>}</div>;
 }
 
+function Fact({ label, value }: { label: string; value: string }) {
+  return <div><span>{label}</span><strong>{value}</strong></div>;
+}
+
 function MemberStatusBadge({ status, i18n }: { status: MemberStatus; i18n: Translator }) {
   return <Badge tone={status === "active" ? "success" : "neutral"}>{i18n.text(status === "active" ? "active" : "memberDisabledStatus")}</Badge>;
 }
@@ -399,6 +829,22 @@ function MemberState({ kind, title, body, action }: { kind: "loading" | "empty" 
 
 function emptyMemberInput(i18n: Translator): MemberInput {
   return { name: "", email: "", organizationId: "", workerType: "employee", locale: i18n.locale };
+}
+
+function memberScopeContext(member: Member): MemberScopeContextInput {
+  return {
+    organizationId: member.organizationId ?? "",
+    ...(member.supportOrganizationId ? { supportOrganizationId: member.supportOrganizationId } : {}),
+    ...(member.managerUserId ? { managerUserId: member.managerUserId } : {}),
+  };
+}
+
+function memberScopeContextSnapshot(value: MemberScopeContextInput): string {
+  return JSON.stringify({
+    organizationId: value.organizationId,
+    supportOrganizationId: value.supportOrganizationId ?? "",
+    managerUserId: value.managerUserId ?? "",
+  });
 }
 
 function validateMember(value: MemberInput, i18n: Translator): Partial<Record<keyof MemberInput, string>> {
@@ -423,6 +869,29 @@ function memberWorkerTypeMessage(value?: MemberWorkerType): "workerEmployee" | "
   case "temporary": return "workerTemporary";
   default: return "notAssigned";
   }
+}
+
+function memberSecurityFactorTypeKey(value: MemberSecurityFactorType): "memberSecurityFactorOTP" | "memberSecurityFactorTOTP" | "memberSecurityFactorPasskey" | "memberSecurityFactorRecovery" | "memberSecurityFactorExternal" {
+  switch (value) {
+  case "otp": return "memberSecurityFactorOTP";
+  case "totp": return "memberSecurityFactorTOTP";
+  case "webauthn": return "memberSecurityFactorPasskey";
+  case "recovery": return "memberSecurityFactorRecovery";
+  case "external": return "memberSecurityFactorExternal";
+  }
+}
+
+function memberSecurityFailureMessage(failure: ApiFailure | undefined, i18n: Translator): string {
+  if (!failure) return i18n.text("memberSecurityGenericError");
+  if (failure.code === "member_factor_assurance_required") return i18n.text("accessAssuranceRejected");
+  if (failure.code === "member_factor_assurance_factor_required") return i18n.text("accessAssuranceFactorRequired");
+  if (failure.code === "member_factor_assurance_expired") return i18n.text("accessAssuranceExpired");
+  if (failure.status === 401) return i18n.text("memberSessionExpired");
+  if (failure.status === 403) return i18n.text("memberSecurityForbidden");
+  if (failure.status === 404) return i18n.text("memberSecurityNotFound");
+  if (failure.status === 409 || failure.status === 412) return i18n.text("memberSecurityConflict");
+  if (failure.status === 429) return i18n.text("memberSecurityRateLimited");
+  return i18n.text("memberSecurityGenericError");
 }
 
 function memberFailureMessage(failure: ApiFailure | undefined, i18n: Translator): string {

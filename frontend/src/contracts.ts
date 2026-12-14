@@ -12,6 +12,7 @@ export interface PraxisIdentityHost {
   locale: string;
   hasCapability(capability: string): boolean;
   request(input: BrokerRequest): Promise<Response>;
+  requestActionAssurance(): Promise<string>;
 }
 
 export interface MountedPraxisIdentityModule {
@@ -23,7 +24,8 @@ export function assertHost(value: PraxisIdentityHost): void {
     !value ||
     typeof value.locale !== "string" ||
     typeof value.hasCapability !== "function" ||
-    typeof value.request !== "function"
+    typeof value.request !== "function" ||
+    typeof value.requestActionAssurance !== "function"
   ) {
     throw new TypeError("Praxis Identity host contract is invalid");
   }

@@ -15,12 +15,13 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ApiFailure,
-  WorkloadKeyClient,
+  workloadKeyClient,
   workloadKeyPermissions,
   type RevokeWorkloadKeyInput,
   type RotateWorkloadKeyInput,
   type WorkloadKey,
-} from "./api";
+  type WorkloadKeyProjectClient,
+} from "./project-client";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -29,9 +30,14 @@ import {
   Button,
   Dialog,
   DialogContent,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
   Field,
   Input,
   Select,
+  SelectOption,
   Textarea,
 } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
@@ -43,7 +49,7 @@ type DisplayStatus = "active" | "revoked" | "expired";
 
 export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
   const i18n = useMemo(() => translator(host.locale), [host.locale]);
-  const client = useMemo(() => new WorkloadKeyClient(host), [host]);
+  const client = useMemo(() => workloadKeyClient(host), [host]);
   const mayRead = host.hasCapability(workloadKeyPermissions.read);
   const mayCreate = host.hasCapability(workloadKeyPermissions.create);
   const mayRevoke = host.hasCapability(workloadKeyPermissions.revoke);
@@ -196,14 +202,14 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
   };
 
   return (
-    <main className="pi-page" lang={i18n.locale}>
+    <main className="pi-page" lang={i18n.locale} data-product-list-page>
       <header className="pi-page-header">
         <div>
           <p className="pi-eyebrow">Praxis Identity</p>
           <h1>{i18n.text("pageTitle")}</h1>
           <p className="pi-page-description">{i18n.text("pageDescription")}</p>
         </div>
-        <Button ref={primaryAction} variant="primary" disabled={!mayCreate || activeSources.length === 0} onClick={() => openRotate()} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined}>
+        <Button ref={primaryAction} variant="primary" disabled={!mayCreate || activeSources.length === 0} onClick={() => openRotate()} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create">
           <KeyRound aria-hidden="true" size={17} />
           {i18n.text("rotateKey")}
         </Button>
@@ -218,35 +224,41 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
         <span className="pi-read-only"><Info aria-hidden="true" size={14} />{i18n.text("readOnly")}</span>
       </section>
 
-      {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><button onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</button></div> : null}
+      {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><Button unstyled onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</Button></div> : null}
 
-      <section className="pi-workspace" aria-label={i18n.text("pageTitle")}> 
-        <div className="pi-toolbar">
+      <section className="pi-workspace" aria-label={i18n.text("pageTitle")} data-product-list-primary>
+        <div className="pi-toolbar" data-product-list-query>
           <label className="pi-search">
             <span className="pi-sr-only">{i18n.text("searchLabel")}</span>
             <Search aria-hidden="true" size={16} />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={i18n.text("searchPlaceholder")} />
+            <Input unstyled value={query} onChange={(event) => setQuery(event.target.value)} placeholder={i18n.text("searchPlaceholder")} />
           </label>
           <label className="pi-filter">
             <span>{i18n.text("statusFilter")}</span>
             <Select value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
-              <option value="all">{i18n.text("allStatuses")}</option>
-              <option value="active">{i18n.text("active")}</option>
-              <option value="expired">{i18n.text("expired")}</option>
-              <option value="revoked">{i18n.text("revoked")}</option>
+              <SelectOption value="all">{i18n.text("allStatuses")}</SelectOption>
+              <SelectOption value="active">{i18n.text("active")}</SelectOption>
+              <SelectOption value="expired">{i18n.text("expired")}</SelectOption>
+              <SelectOption value="revoked">{i18n.text("revoked")}</SelectOption>
             </Select>
           </label>
-          <details className="pi-columns">
-            <summary><Columns3 aria-hidden="true" size={16} />{i18n.text("columns")}</summary>
-            <div className="pi-columns-menu">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button className="pi-columns-trigger"><Columns3 aria-hidden="true" size={16} />{i18n.text("columns")}</Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="pi-columns-menu" align="end">
               {table.getAllLeafColumns().filter((column) => column.getCanHide()).map((column) => (
-                <label key={column.id}>
-                  <input type="checkbox" checked={column.getIsVisible()} onChange={column.getToggleVisibilityHandler()} />
+                <DropdownMenuCheckboxItem
+                  key={column.id}
+                  checked={column.getIsVisible()}
+                  onSelect={(event) => event.preventDefault()}
+                  onCheckedChange={(checked) => column.toggleVisibility(Boolean(checked))}
+                >
                   {columnHeader(column.id, i18n)}
-                </label>
+                </DropdownMenuCheckboxItem>
               ))}
-            </div>
-          </details>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <span className="pi-current-page"><Info aria-hidden="true" size={14} />{i18n.text("currentPageOnly")}</span>
           <Button variant="ghost" onClick={refresh} disabled={loadState === "loading"}>
             <RefreshCw aria-hidden="true" size={16} />{i18n.text("refresh")}
@@ -334,7 +346,7 @@ function RotateDialog({ open, onOpenChange, sources, preferred, client, i18n, on
   onOpenChange(open: boolean): void;
   sources: WorkloadKey[];
   preferred?: WorkloadKey;
-  client: WorkloadKeyClient;
+  client: WorkloadKeyProjectClient;
   i18n: Translator;
   onCreated(value: WorkloadKey): void;
 }) {
@@ -395,12 +407,13 @@ function RotateDialog({ open, onOpenChange, sources, preferred, client, i18n, on
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>
-      <DialogContent title={i18n.text("rotateTitle")} description={i18n.text("rotateDescription")} closeLabel={i18n.text("close")}>
-        <form className="pi-form" onSubmit={submit}>
+      <DialogContent editor="create" title={i18n.text("rotateTitle")} description={i18n.text("rotateDescription")} closeLabel={i18n.text("close")}>
+        <form className="pi-form pi-dialog-editor-form" onSubmit={submit}>
+          <div className="pi-dialog-scroll" data-product-list-editor-scroll>
           {failure ? <InlineFailure failure={failure} i18n={i18n} /> : null}
           <Field label={i18n.text("sourceKey")} help={i18n.text("sourceKeyHelp")} error={errors.sourceKeyId} htmlFor="pi-source-key">
             <Select id="pi-source-key" value={values.sourceKeyId} onChange={(event) => update("sourceKeyId", event.target.value)} aria-invalid={Boolean(errors.sourceKeyId)}>
-              {sources.map((item) => <option key={keyReference(item)} value={keyReference(item)}>{item.applicationKey} · {item.keyId}</option>)}
+              {sources.map((item) => <SelectOption key={keyReference(item)} value={keyReference(item)}>{item.applicationKey} · {item.keyId}</SelectOption>)}
             </Select>
           </Field>
           <Field label={i18n.text("newKeyId")} help={i18n.text("newKeyIdHelp")} error={errors.newKeyId} htmlFor="pi-new-key-id">
@@ -415,9 +428,10 @@ function RotateDialog({ open, onOpenChange, sources, preferred, client, i18n, on
           <Field label={i18n.text("operationReason")} error={errors.reason} htmlFor="pi-rotate-reason">
             <Textarea id="pi-rotate-reason" value={values.reason} onChange={(event) => update("reason", event.target.value)} placeholder={i18n.text("rotateReasonPlaceholder")} rows={3} maxLength={512} aria-invalid={Boolean(errors.reason)} />
           </Field>
-          <div className="pi-dialog-actions">
-            <Button type="button" onClick={() => onOpenChange(false)} disabled={submitting}>{i18n.text("cancel")}</Button>
-            <Button type="submit" variant="primary" disabled={submitting}>{submitting ? i18n.text("registering") : i18n.text("registerKey")}</Button>
+          </div>
+          <div className="pi-dialog-actions" data-product-list-editor-actions>
+            <Button type="button" onClick={() => onOpenChange(false)} disabled={submitting} data-product-list-editor-cancel>{i18n.text("cancel")}</Button>
+            <Button type="submit" variant="primary" disabled={submitting} data-product-list-editor-submit>{submitting ? i18n.text("registering") : i18n.text("registerKey")}</Button>
           </div>
         </form>
       </DialogContent>
@@ -471,7 +485,7 @@ function KeyDrawer({ item, open, onOpenChange, onRotate, onRevoke, mayCreate, ma
 function RevokeDialog({ target, onOpenChange, client, i18n, onRevoked }: {
   target?: WorkloadKey;
   onOpenChange(open: boolean): void;
-  client: WorkloadKeyClient;
+  client: WorkloadKeyProjectClient;
   i18n: Translator;
   onRevoked(): void;
 }) {
@@ -572,11 +586,11 @@ function Definition({ label, value, code = false }: { label: string; value: stri
 
 function MobileKeyCard({ item, i18n, onOpen }: { item: WorkloadKey; i18n: Translator; onOpen(trigger: HTMLButtonElement): void }) {
   return (
-    <button className="pi-mobile-card" onClick={(event) => onOpen(event.currentTarget)}>
+    <Button unstyled className="pi-mobile-card" onClick={(event) => onOpen(event.currentTarget)}>
       <span><code>{item.applicationKey}</code><StatusBadge item={item} i18n={i18n} /></span>
       <strong>{item.keyId}</strong>
       <small>{i18n.text("fingerprint")}: {compact(item.publicKeyThumbprint)}</small>
-    </button>
+    </Button>
   );
 }
 

@@ -4,7 +4,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { OrganizationsPage } from "./OrganizationsPage";
 import type { PraxisIdentityHost } from "./contracts";
-import { organizationPermissions } from "./organizations-api";
+import { organizationPermissions } from "./project-client";
 
 describe("OrganizationsPage", () => {
   it("loads the current tenant hierarchy and keeps mutations behind capability checks", async () => {
@@ -12,8 +12,8 @@ describe("OrganizationsPage", () => {
     const request: PraxisIdentityHost["request"] = async (input) => {
       requestCount += 1;
       assert.equal(input.audience, "praxis-identity");
-      assert.equal(input.path, "/praxis/management/organization-units/");
-      return new Response(JSON.stringify([{
+      assert.equal(input.path, "/api/identity-management/v1/organization-units/?page_size=50");
+      return new Response(JSON.stringify({ items: [{
         id: 1,
         organization_unit_id: "orgunit_company",
         code: "ACME",
@@ -24,10 +24,11 @@ describe("OrganizationsPage", () => {
         depth: 0,
         sort_order: 10,
         status: "active",
-      }]), { headers: { "Content-Type": "application/json" } });
+      }], page_size: 50, total: 1, has_next: false }), { headers: { "Content-Type": "application/json" } });
     };
     const host: PraxisIdentityHost = {
       locale: "zh-CN",
+      requestActionAssurance: async () => "assurance-receipt",
       hasCapability: (capability) => capability === organizationPermissions.read,
       request,
     };
@@ -43,6 +44,7 @@ describe("OrganizationsPage", () => {
     let requestCount = 0;
     const host: PraxisIdentityHost = {
       locale: "ja-JP",
+      requestActionAssurance: async () => "assurance-receipt",
       hasCapability: () => false,
       request: async () => { requestCount += 1; throw new Error("unexpected request"); },
     };

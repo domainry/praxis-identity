@@ -1,6 +1,5 @@
-import React from "react";
 import type { OptionHTMLAttributes } from "react";
 
-export function SelectOption(props: OptionHTMLAttributes<HTMLOptionElement>) {
-  return <option {...props} />;
+export function SelectOption(_props: OptionHTMLAttributes<HTMLOptionElement>): null {
+  return null;
 }

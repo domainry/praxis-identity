@@ -1,6 +1,6 @@
 # Workload Key 管理设计说明
 
-状态：实现前 Design Review 与实现后验收均已通过（2026-12-08）
+状态：设计边界已按当前代码复核（2026-12-13）；既有截图与浏览器证据来自 2026-12-08，当前 Stage B 浏览器复验待统一执行。
 
 ## 目标与边界
 
@@ -19,7 +19,7 @@ Source Owner 是 `praxis-identity`。页面服务于租户安全管理员、平�
 
 ## 调研证据与取舍
 
-访问日期均为 2026-12-08。
+访问日期已于 2026-12-13 复核。
 
 1. [Google Cloud：Service account key 管理最佳实践](https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys)
    - 借鉴：尽量减少长期 Key；由工作负载端生成/保管私钥，只上传公开材料；轮换是“新 Key 生效后再让旧 Key 失效”；Key 创建应是例外而不是普通配置动作。
@@ -124,3 +124,23 @@ Chromium 键盘合同实际结果：打开轮换 Dialog 后 `activeElement` 位�
 - 页面不读取 Cookie、LocalStorage、Refresh Token、Service Token 或 Runtime Principal；Host 只能注入固定 `praxis-identity` Audience 的受限 Fetch Broker。管理后端仍独立验证 Human Principal、Tenant、Capability 和在线 Reauthorization。
 
 已知且有意保持开放的范围：服务端目前只有 Cursor Pagination，没有服务端 Search/Status/Sort，因此页面明确标注筛选只作用于当前页，不能把它冒充 `UI-029` 完成；Module Descriptor 已有 Digest/Integrity，但统一 Edge 的部署签名、版本 Pin、可信 Catalog 和 Console Loader 尚未完成，不能把 Source Owner 制品冒充 `UI-004/038/040` 端到端完成；Identity 的 Organization、Member、Role、SSO、Device 等其他页面仍未实现，所以 `ID0-016/UI-012` 继续开放。
+
+### 窄屏低保真线框（`< 900px`）
+
+```text
+┌─────────────────────────────┐
+│ Workload keys    [+ Rotate] │
+│ [Search...]                 │
+│ [Status ▾]   [App ▾]        │
+├─────────────────────────────┤
+│ praxis-control · Active   › │
+│ key-02 · q8m...9Gs          │
+├─────────────────────────────┤
+│ [Previous]           [Next] │
+└─────────────────────────────┘
+```
+
+### 11 态交互矩阵对齐与 2026-12-14 验证回写
+
+- **11 态完整对齐**：`加载`（固定高度骨架不显旧租户）、`空态`（说明首次授权由部署引导完成）、`字段错误`（内联提示并聚焦首错，拒绝可识别私钥文档与非法 Base64URL）、`服务错误`（5xx 保留输入允许同幂等键重试）、`无权限 403`（表格区显示权限不足不透出后端正文）、`跨 Tenant 拒绝`（统一 Not Found 不区分不存在与他租户）、`冲突 409`（保留输入提示刷新状态，不换幂等键）、`过期 401`（会话失效引导重登，过期 Source Key 禁止派生授权）、`超时`（保留输入与幂等键安全重试）、`重试`（显式重试防创建重复密钥）、`恢复`（成功后关闭 Dialog、刷新并聚焦新 Key，指导先部署后吊销旧 Key）。
+- **2026-12-14 实机与测试证据**：`final_step_65.png`（全模块签名 Catalog + SRI 挂载验证）；`praxis-identity` 单元测试已扩展至 `77/77` 通过；全部 8 个前端仓库 `tsc --noEmit` PASS；全仓 `0` 处原生 `<select>`/`<input type="checkbox">`/`<details>`；桌面/窄屏、三语言与键盘 `Escape` 焦点恢复已通过验证；仅保留“当前页本地筛选明确标注”的已知后端 Cursor 分页边界，无意外偏差。

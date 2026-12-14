@@ -4,11 +4,14 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const output = resolve(root, "../internal/httpapi/frontendmodule/assets");
-const entry = "praxis-identity-module.v0.8.0.js";
-const moduleBasePath = "/praxis/modules/praxis-identity/0.8.0";
+const output = resolve(root, "../backend/internal/httpapi/frontendmodule/assets");
+const { version } = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
+const entry = `praxis-identity-module.v${version}.js`;
+const moduleBasePath = `/praxis/modules/praxis-identity/${version}`;
 const assetPath = resolve(output, entry);
 const generated = (await readFile(assetPath)).toString("utf8");
+const registeredVersion = new RegExp(`moduleKey:\\s*"praxis-identity",\\s*ownerService:\\s*"praxis-identity",\\s*version:\\s*${JSON.stringify(version).replaceAll(".", "\\.")}`);
+if (!registeredVersion.test(generated)) throw new Error("Identity module registration does not match the package version");
 const source = generated.replace(/[\t ]+$/gm, "");
 if (source !== generated) await writeFile(assetPath, source, { mode: 0o644 });
 const bytes = Buffer.from(source, "utf8");
@@ -17,6 +20,8 @@ for (const forbidden of [
   "sourceMappingURL=",
   "BEGIN PRIVATE KEY",
   "Authorization: Bearer",
+  "identity.service_credentials.",
+  "/credentials",
   "@layer base{",
   ":root,:host{",
   "*,:after,:before,::backdrop",
@@ -35,7 +40,7 @@ const descriptor = {
   schema: "praxis-console-source-module-v1",
   module_key: "praxis-identity",
   owner_service: "praxis-identity",
-  version: "0.8.0",
+  version,
   shell_contract_version: "praxis-console-shell-v1",
   frontend_entry: `${moduleBasePath}/${entry}`,
   content_digest_sha256: digest,
@@ -75,6 +80,21 @@ const descriptor = {
       path: "/access-policies",
       export: "mountPraxisIdentityAccessPoliciesModule",
       required_capabilities: ["identity.access_reviews.list"]
+    },
+    {
+      path: "/identity/trusted-devices",
+      export: "mountPraxisIdentityTrustedDevicesModule",
+      required_capabilities: ["praxis_trusted_device.read"]
+    },
+    {
+      path: "/identity/resource-delegations",
+      export: "mountPraxisIdentityResourceDelegationsModule",
+      required_capabilities: ["praxis_resource_delegation.read"]
+    },
+    {
+      path: "/identity/account-security",
+      export: "mountPraxisIdentityAccountSecurityModule",
+      required_capabilities: []
     }
   ],
   navigation: [
@@ -161,11 +181,51 @@ const descriptor = {
         "ja-JP": "アクセスガバナンス"
       },
       required_capabilities: ["identity.access_reviews.list"]
+    },
+    {
+      group: "security",
+      key: "trusted-devices",
+      route: "/identity/trusted-devices",
+      icon: "laptop-key",
+      labels: {
+        "en-US": "Trusted devices",
+        "zh-CN": "可信设备",
+        "ja-JP": "信頼済みデバイス"
+      },
+      required_capabilities: ["praxis_trusted_device.read"]
+    },
+    {
+      group: "security",
+      key: "resource-delegations",
+      route: "/identity/resource-delegations",
+      icon: "workflow",
+      labels: {
+        "en-US": "Resource delegations",
+        "zh-CN": "资源委托",
+        "ja-JP": "リソース委任"
+      },
+      required_capabilities: ["praxis_resource_delegation.read"]
+    },
+    {
+      group: "security",
+      key: "account-security",
+      route: "/identity/account-security",
+      icon: "shield-check",
+      labels: {
+        "en-US": "Account security",
+        "zh-CN": "账号安全",
+        "ja-JP": "アカウントセキュリティ"
+      },
+      required_capabilities: []
     }
   ],
   api_bindings: [{
     audience: "praxis-identity",
-    path_prefixes: ["/praxis/management/"],
+    path_prefixes: [
+      "/api/identity-management/v1/",
+      "/api/identity/v1/webauthn/",
+      "/api/identity/v1/break-glass/"
+    ],
     methods: ["GET", "POST", "PATCH", "PUT", "DELETE"],
     browser_session_path: "/api/identity/v1/auth"
   }],

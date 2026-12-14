@@ -1,4 +1,6 @@
 /data/
+/backend/data/
+/.local/
 /praxis-identity
 /frontend/node_modules/
 /frontend/*.tsbuildinfo

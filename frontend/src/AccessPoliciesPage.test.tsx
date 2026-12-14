@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { AccessPoliciesPage } from "./AccessPoliciesPage";
-import { accessPolicyPermissions } from "./access-policy-api";
+import { accessPolicyPermissions } from "./project-client";
 import type { PraxisIdentityHost } from "./contracts";
 
 describe("AccessPoliciesPage", () => {
@@ -11,6 +11,7 @@ describe("AccessPoliciesPage", () => {
     const paths: string[] = [];
     const host: PraxisIdentityHost = {
       locale: "zh-CN",
+      requestActionAssurance: async () => "assurance-receipt",
       hasCapability: (capability) => capability === accessPolicyPermissions.reports || capability === accessPolicyPermissions.reviews,
       request: async (input) => {
         paths.push(input.path);
@@ -20,7 +21,7 @@ describe("AccessPoliciesPage", () => {
     };
     render(<AccessPoliciesPage host={host} />);
     await waitFor(() => assert.ok(screen.getAllByText("user-1").length > 0));
-    assert.deepEqual(paths.sort(), ["/praxis/management/access-policy/report", "/praxis/management/access-policy/reviews?status=open"].sort());
+    assert.deepEqual(paths.sort(), ["/api/identity-management/v1/access-policy/report", "/api/identity-management/v1/access-policy/reviews?status=open"].sort());
     assert.equal((screen.getByRole("button", { name: "发起访问评审" }) as HTMLButtonElement).disabled, true);
     fireEvent.click(screen.getByRole("button", { name: "访问评审项: user-1" }));
     assert.ok(screen.getByText("你可以查看此项，但无权提交决定。"));
@@ -29,7 +30,7 @@ describe("AccessPoliciesPage", () => {
 
   it("does not call the broker without report or review-list capability", async () => {
     let requests = 0;
-    const host: PraxisIdentityHost = { locale: "ja-JP", hasCapability: () => false, request: async () => { requests += 1; throw new Error("unexpected request"); } };
+    const host: PraxisIdentityHost = { locale: "ja-JP", requestActionAssurance: async () => "assurance-receipt", hasCapability: () => false, request: async () => { requests += 1; throw new Error("unexpected request"); } };
     render(<AccessPoliciesPage host={host} />);
     await waitFor(() => assert.ok(screen.getByText("アクセスガバナンスを利用できません")));
     assert.equal(requests, 0);

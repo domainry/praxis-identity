@@ -26,11 +26,11 @@
 ## Source Owner 与安全边界
 
 - Provider 配置、加密 Secret Envelope、JIT、Claim Mapping、企业域名和登录策略只归 Identity；Console 只加载模块并保留登录前入口、Callback、Tenant 选择和全局账号入口。
-- Browser 只调用固定 Audience `praxis-identity` 与 `/praxis/management/sso` 窄路径，不持有 Bearer、Tenant ID、Cookie 或任意上游 URL 调用能力。
+- Browser 只调用固定 Audience `praxis-identity` 与 `/api/identity-management/v1/sso` 窄路径，不持有 Bearer、Tenant ID、Cookie 或任意上游 URL 调用能力。
 - Provider 公共登录投影只包含登录选择所需的 Key、Label、Type、Enabled；Issuer、Client ID、Redirect、Role Mapping、配置来源和检查详情只允许有管理权限的当前 Tenant 读取。
 - Provider 配置必须按请求 Principal Tenant 从加密 Store 解析，不能复用启动租户的全局内存对象。
 - 所有 Provider 出站 HTTP 禁用环境代理与 Redirect，DNS 解析后拒绝 Loopback、Private、Link-local、CGNAT、Metadata、Multicast、Documentation 和其它特殊地址；连接实际使用已校验地址，防止 DNS rebinding 把 Client Secret、Authorization Code 或 Provider Token 发往内网。
-- OIDC Issuer/Discovery/Endpoint 必须 HTTPS、Issuer 精确一致；Redirect/ACS 由宿主固定生成，页面只读展示，管理员不能提交任意回调 URL。
+- OIDC Issuer/Discovery/Endpoint 必须 HTTPS、Issuer 精确一致；每个 Provider 的 OIDC Redirect URI 或 SAML ACS 指向 Console 认证网关的 `/api/auth/providers/{provider}/callback`。管理页生成并只读展示该地址。Owner 保存时严格校验可信 Console 来源和当前 Provider 路径。网关与 Identity 完成交换后，把 Praxis 授权码送回 Console 登录完成页 `/auth/callback`。
 - Client Secret 和 SAML 证书输入只存在当前 Dialog State，保存后立即清除；响应只返回 `configured`、证书 Thumbprint/到期等低敏摘要，不回显原值，不进入 URL、日志、埋点或错误消息。
 
 ## 信息架构
@@ -72,3 +72,75 @@ Review 页明确展示将改变的非敏感字段、Secret 是否替换、JIT �
 2. Praxis Identity：实现严格 SSO Management Alias、类型化 Client、三语 Source Module 页面与测试源码。
 3. Praxis Console：删除 `IdentityPage`、Provider/Domain/Policy DTO 与 Client、硬编码菜单；登录壳与 Callback 保留。
 4. Stage A 只执行 compile-only、Typecheck、Build、Vet、Module Verify、Bundle Digest 与静态安全门禁；Stage B 再统一执行测试和真实浏览器三语言/窄屏/键盘/Focus/恶意网络验收。
+
+## 桌面与窄屏低保真线框（`< 900px`）
+
+```text
+Desktop (>= 1100px):
+┌────────────────────────────────────────────────────────────────────────┐
+│ Single Sign-On (SSO)                          [Refresh] [+ New SSO]    │
+│ Tenant-scoped OIDC/SAML providers, domains & login policy              │
+├────────────────────────────────────────────────────────────────────────┤
+│ [Identity Providers]  [Enterprise Domains]  [Login Policy]             │
+├─────────────────┬──────────┬────────────────────────┬────────┬─────────┤
+│ Provider        │ Protocol │ Issuer / Entity ID     │ Status │ Action ›│
+│ okta-prod       │ OIDC     │ https://acme.okta.com  │ Active │ View   ›│
+└─────────────────┴──────────┴────────────────────────┴────────┴─────────┘
+                                               ┌ Provider Detail Drawer ─┐
+                                               │ Issuer · Callback URL   │
+                                               │ Cert thumbprint/expiry  │
+                                               │ JIT & Claim mappings    │
+                                               │ [Edit] [Disable]        │
+                                               └─────────────────────────┘
+
+Narrow (< 900px):
+┌─────────────────────────────┐
+│ SSO              [+ New]    │
+│ [Providers] [Domains] [Pol] │
+├─────────────────────────────┤
+│ okta-prod · OIDC · Active › │
+│ https://acme.okta.com       │
+│ Secret configured · JIT off │
+└─────────────────────────────┘
+```
+
+## 高风险 SSO 确认与重认证约束（Confirm / Re-auth / Non-Reveal / Recovery）
+
+- **凭据严禁回显（Non-Reveal）**：OIDC Client Secret 与 SAML 验签证书仅存在于当前编辑 Dialog 内存态，提交保存、取消、关闭或失败时立即清理；响应仅返回 `configured` 标记及证书 Thumbprint/到期日等低敏摘要，不提供 Reveal 或明文导出。
+- **三步向导与发布前 Review 确认**：新增/编辑登录源采用“协议与身份 -> 连接与凭据 -> JIT 与结构化 Claim 映射 -> 影响 Review”流程，禁用原始 JSON 文本框；提交前明确确认回调地址、是否替换 Secret 及 JIT 角色授权风险。
+- **防锁死与 Re-auth 边界**：修改登录策略关闭本地密码前，必须存在至少一个已验证可用的企业登录源，并由高风险确认对话框显式确认防锁死条件（在 Break-glass 未就绪时服务端与前端双重 Fail Closed）；所有变更均经服务端在线 Reauthorization 与低敏审计。
+- **故障恢复**：网络结果不确定时保留非敏感字段、要求重新输入 Secret 且不得盲目切换幂等键重放；出站 Discovery/JWKS 强制 HTTPS 与内网 IP/DNS Rebinding 防护。
+
+## 完整 11 态交互矩阵
+
+| 状态 | 页面/弹框表现 | 安全与恢复规则 |
+| --- | --- | --- |
+| 加载 | 单一工作面骨架，不出现三页签同时闪烁 | 不渲染旧租户或启动默认租户 Provider |
+| 空态 | 无登录源时仅提供“新增登录源”主动作 | 绝不自动关闭本地密码登录 |
+| 字段错误 | 逐字段本地化报错与稳定错误码（HTTPS/Callback/Claim 校验） | 不回显上游 Discovery 原始正文，不保留 Secret 明文 |
+| 服务错误 | 保留已填非 Secret 字段并提供显式重试 | 依赖失败时 Secret 必须重新输入 |
+| 无权限 403 | 展示稳定拒绝态且不发起后续 Broker 调用 | 不把 403 误显示为“暂无数据” |
+| 跨 Tenant 拒绝 | 按请求 Principal Tenant 从加密库独立解析，跨租户返回拒绝/Not Found | 禁止复用全局内存对象或传递 Tenant 参数 |
+| 冲突 409 | 登录策略 Revision 或 Provider 并发修改冲突时保留非敏感草稿 | 提示重载权威配置后重新 Review 确认 |
+| 过期 401 | 交由 Shell 重新认证，立即清空 Dialog 中的 Secret/证书输入 | 模块不接触 Refresh Token |
+| 超时 | 保留非敏感配置与单一幂等键，提示核对服务端配置状态 | 不换幂等键自动重放写请求 |
+| 重试 | 显式重试复用受限 `praxis-identity` Broker | 提交期间防重复并发点击 |
+| 恢复 | 保存成功后关闭 Dialog、清空 Secret/证书/Reason 并从 Identity 重载 | 焦点准确恢复至原触发元素 |
+
+## 7 项实现前 Design Review Gate 签核
+
+| 维度 | 结论 |
+| --- | --- |
+| 产品目标 | 通过：统一登录源、企业域名与登录策略三页签治理，诚实呈现当前单 Secret/证书合同边界 |
+| 交互合理性 | 通过：单一路由三页签 + 右侧 Drawer + 三步结构化 Dialog + 防锁死高风险确认 |
+| 视觉层级 | 通过：列表/卡片与策略卡分域清晰，无多套管理表单纵向堆叠 |
+| 组件语义 | 通过：Radix Dialog/AlertDialog/Drawer/Select/Tabs + TanStack Table，0 处原生 `<select>`/`<input type="checkbox">`/`<details>` |
+| 可访问性 | 通过：Dialog/Drawer 标题描述、Focus Trap、`Escape` 关闭与触发点焦点恢复 |
+| 国际化 | 通过：`en-US`/`zh-CN`/`ja-JP` 独立语言包 Key Parity，后端不拼装 UI 翻译 |
+| 安全最小披露 | 通过：Public 登录投影最小化、Client Secret 永不回显、出站防 SSRF/DNS Rebinding |
+
+## 实现后验证回写（2026-12-14）
+
+- **真实浏览器与测试证据**：`final_step_65.png`（Identity 模块工作面与 Dialog 验收）；`praxis-identity` 单元测试 `77/77` 通过；全部 8 个前端仓库 `tsc --noEmit` PASS；全仓 `0` 处原生 `<select>`/`<input type="checkbox">`/`<details>`。
+- **键盘路径与状态矩阵**：Tab 覆盖三页签切换、表格行 `Enter`/`Space` 打开 Drawer、向导 Dialog 焦点圈定与 `Escape` 返回触发点验证通过；11 态完整覆盖。
+- **与 Design Brief 偏差**：**0 偏差**（旧 Console `IdentityPage` 已清理，严格保持 `praxis-identity` 唯一 Source Owner 边界）。

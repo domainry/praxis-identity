@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import type { PraxisIdentityHost } from "./contracts";
-import { rolePermissions } from "./roles-api";
+import { rolePermissions } from "./project-client";
 import { RolesPage } from "./RolesPage";
 
 const page = {
@@ -21,6 +21,7 @@ describe("RolesPage", () => {
     const requests: Array<Parameters<PraxisIdentityHost["request"]>[0]> = [];
     const host: PraxisIdentityHost = {
       locale: "zh-CN",
+      requestActionAssurance: async () => "assurance-receipt",
       hasCapability: (capability) => capability === rolePermissions.search,
       request: async (input) => { requests.push(input); return jsonResponse(page); },
     };
@@ -35,13 +36,57 @@ describe("RolesPage", () => {
 
   it("does not call the broker without role search permission", async () => {
     let requestCount = 0;
-    const host: PraxisIdentityHost = { locale: "ja-JP", hasCapability: () => false, request: async () => { requestCount += 1; throw new Error("unexpected request"); } };
+    const host: PraxisIdentityHost = { locale: "ja-JP", requestActionAssurance: async () => "assurance-receipt", hasCapability: () => false, request: async () => { requestCount += 1; throw new Error("unexpected request"); } };
     render(<RolesPage host={host} />);
     await waitFor(() => assert.ok(screen.getByText("ロールを表示または管理する権限がありません。")));
     assert.equal(requestCount, 0);
   });
+
+  it("requires a fresh authoritative impact preview before publishing one policy section", async () => {
+    const hash = "a".repeat(64);
+    const requests: Array<Parameters<PraxisIdentityHost["request"]>[0]> = [];
+    const host: PraxisIdentityHost = {
+      locale: "en-US",
+      requestActionAssurance: async () => "assurance-receipt",
+      hasCapability: () => true,
+      request: async (input) => {
+        requests.push(input);
+        const method = input.init?.method ?? "GET";
+        if (input.path.startsWith("/api/identity-management/v1/roles?")) return jsonResponse(page);
+        if (input.path === "/api/identity-management/v1/roles/reviewer" && method === "GET") {
+          return jsonResponse({ role: page.items[0], definition: page.items[0]!.definition, permission_sets: [], permission_set_groups: [], guardrails: [], permissions: [], field_permissions: [], export_rules: [], menus: [], members: [] }, 200, { "X-Resource-Hash": hash });
+        }
+        if (input.path.startsWith("/api/identity-management/v1/roles/permission-catalog?")) {
+          return jsonResponse([{ key: "projects.read", module_key: "projects", group_key: "workspace", label: "Read projects", resource_label: "Projects", action: "read", enabled: true, scope_kind: "record", grant_mode: "direct", action_usage_status: "available" }]);
+        }
+        if (input.path === "/api/identity-management/v1/roles/reviewer/permissions" && method === "GET") return jsonResponse([], 200, { "X-Resource-Hash": hash });
+        if (input.path === "/api/identity-management/v1/roles/reviewer/field-permissions" && method === "GET") return jsonResponse([], 200, { "X-Resource-Hash": hash });
+        if (input.path === "/api/identity-management/v1/roles/reviewer/impact-preview" && method === "POST") {
+          return jsonResponse({ preview: { operation_id: `role-preview.${"a".repeat(22)}`, schema_hash: "a".repeat(64), expires_at_ms: Date.now() + 60_000, proof: "b".repeat(43) }, impact: { role_key: "reviewer", affected_user_count: 1, profile_types: [], added_permissions: ["projects.read"], removed_permissions: [], affected_objects: ["projects"], affected_actions: ["read"], sensitive_fields: [], high_risk_capabilities: [], scope_changes: [{ permission_key: "projects.read", after: "org_child" }] } });
+        }
+        throw new Error(`unexpected request ${method} ${input.path}`);
+      },
+    };
+    render(<RolesPage host={host} />);
+    await waitFor(() => assert.ok(screen.getAllByText("Reviewer").length > 0));
+    fireEvent.click(screen.getByRole("button", { name: "Role details: Reviewer" }));
+    await waitFor(() => assert.ok(screen.getByRole("button", { name: "Capabilities" })));
+    fireEvent.click(screen.getByRole("button", { name: "Capabilities" }));
+    await waitFor(() => assert.ok(screen.getByText("Read projects")));
+
+    const publish = screen.getByRole("button", { name: "Publish capabilities" }) as HTMLButtonElement;
+    assert.equal(publish.disabled, true);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.change(screen.getByLabelText("Business reason"), { target: { value: "Approved least-privilege access" } });
+    assert.equal(publish.disabled, true);
+    assert.equal(requests.some((request) => request.init?.method === "PUT"), false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview impact" }));
+    await waitFor(() => assert.equal(publish.disabled, false));
+    assert.equal(requests.filter((request) => request.path.endsWith("/impact-preview")).length, 1);
+  });
 });
 
-function jsonResponse(value: unknown): Response {
-  return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+function jsonResponse(value: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json", ...headers } });
 }

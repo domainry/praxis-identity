@@ -34,8 +34,8 @@ route-bound PoP artifact and does not replace the Runtime Principal on
 business data-plane requests; its `cnf.jkt` must match the Ed25519 DPoP proof
 presented to the exact consumer method and public URI.
 
-Go resource services will consume Runtime Principals through
-`github.com/domainry/praxis-identity/runtimeidentity`. The verifier implements
+Go resource services consume Runtime Principals through the released
+`github.com/domainry/praxis-identity-sdk/runtimeidentity` package. The verifier implements
 the RFC 9449 protected-resource checks for the exact Praxis profile: the
 `Authorization: DPoP` scheme, one DPoP proof, Ed25519 signature, `ath`, `htm`,
 canonical `htu`, bounded `iat`, unique `jti`, `cnf.jkt`, exact token type,
@@ -71,23 +71,56 @@ exchange route enables browser CORS. Runtime exchange is authorized only by
 the one-time bootstrap secret plus proof of possession of the Runtime private
 key.
 
+Praxis Identity exposes source-owned operational facts on the existing HTTP
+port at `GET /metrics`, `GET /internal/monitoring/v2/descriptor`, and
+`GET /internal/monitoring/v2/snapshot`. Snapshot and Descriptor accept only a
+short-lived `praxis-monitoring` Service Principal with the exact
+`monitoring.snapshot/read` Grant. Metrics accepts only the separate
+`praxis-prometheus-scraper` Workload with the exact `monitoring.metrics/read`
+Grant. Both identities are fixed to the `praxis-identity` audience and the
+configured platform Tenant; neither caller can use the other route. Browser
+context, forwarded identity, caller-selected Tenant/User headers, DPoP, query
+parameters, request bodies, ambiguous Bearer headers, and CORS are rejected.
+
+The observation host wraps Domainry Identity's released source-owned
+Monitoring Provider instead of reading or duplicating its private database.
+Praxis adds only bounded five-minute HTTP outcome counts for authentication,
+federated authentication, and token exchange, the configured maximum Service
+Principal revocation window, the loaded verification-key count, and SSO
+availability. The recorder stores only a closed operation kind, timestamp,
+success flag, and security-failure flag in an 8192-event ring. It never stores
+Tenant/User/Provider IDs, paths, headers, bodies, prompts, authorization
+material, tokens, signing keys, key paths, or raw dependency errors. A
+configured SSO provider with no observed request remains `unknown`; configuration
+alone is never reported as healthy.
+
+Identity metrics are installation-level facts by design: Domainry Identity's
+released provider publishes process-wide session, lockout, rate-limit,
+database-pool, permission-publication, and dependency state without Tenant or
+User labels, while the Praxis recorder aggregates only closed request outcomes.
+Tenant-specific operational detail remains available only through authorized
+Owner detail and is never encoded into Prometheus labels or metric text.
+
 The composition root owns one database pool and lends the same handle to the
 embedded Domainry Identity module and the Praxis Runtime Identity binding.
 Supported drivers are `sqlite`, `postgres`, `mysql`, and explicit `tidb`.
 TiDB uses the MySQL wire protocol but has its own pessimistic,
 repeatable-read transaction profile and server identity check; it cannot be
-configured as MySQL or disable isolation checks. Local development uses one
-SQLite file:
+configured as MySQL or disable isolation checks. Local development uses a dedicated PostgreSQL database:
 
 ```text
-DATABASE_DRIVER=sqlite
-APP_DB_PATH=data/identity.db
+DATABASE_DRIVER=postgres
+DATABASE_DSN=postgres://praxis_identity:<percent-encoded-password>@127.0.0.1:5432/praxis_identity?sslmode=disable
 AUTH_DEFAULT_PASSWORD=Domainry!123
 AUTH_INITIAL_CREDENTIAL_ROTATION_REQUIRED=false
 PRAXIS_RUNTIME_SIGNING_KEY_FILE=/run/praxis-identity/runtime-current.key
 PRAXIS_RUNTIME_PREVIOUS_PUBLIC_KEY_FILES=/etc/praxis-identity/runtime-previous.pub
 PRAXIS_SERVICE_TOKEN_TTL=5m
+PRAXIS_DELEGATED_ACCESS_TOKEN_TTL=60s
 PRAXIS_SERVICE_WORKLOADS_FILE=/etc/praxis-identity/service-workloads.json
+PRAXIS_CONTROL_SERVICE_ENDPOINT=http://127.0.0.1:31900
+PRAXIS_IDENTITY_CONTROL_WORKLOAD_KEY_ID=praxis-identity-control-v1
+PRAXIS_IDENTITY_CONTROL_WORKLOAD_PRIVATE_KEY_FILE=/run/praxis-identity/control-workload.key
 PRAXIS_IDENTITY_MANAGEMENT_ORIGINS=https://console.example.com
 ```
 
@@ -101,16 +134,24 @@ a restart cannot silently reactivate or escalate a workload. Private Workload
 Keys remain in the owning service's Secret/KMS boundary and never enter Praxis
 Identity configuration, database, logs, or responses.
 
+Praxis Identity is itself a platform workload when it verifies Workspace
+ownership with Praxis Control. Its dedicated Control Workload private key is
+mounted only into the Identity process through
+`PRAXIS_IDENTITY_CONTROL_WORKLOAD_PRIVATE_KEY_FILE`; it is distinct from the
+Identity token-signing key, never stored in the database, never returned to a
+browser, and corresponds to a `praxis-identity` public Workload Key whose only
+permission is `praxis-control / resource_delegation_workspace.verify`.
+
 Tenant administrators manage the public-key lifecycle through the Human
 Identity protected endpoints below:
 
-- `GET /praxis/management/service-workload-keys` lists only keys belonging to
+- `GET /api/identity-management/v1/service-workload-keys` lists only keys belonging to
   the authenticated Principal tenant and returns a public-key thumbprint, not
   the public key or Tenant ID;
-- `POST /praxis/management/service-workload-keys` registers a rotated public
+- `POST /api/identity-management/v1/service-workload-keys` registers a rotated public
   key by copying the immutable Subject, Audience, and Grants from an existing
   Active key in the same Tenant and Application;
-- `POST /praxis/management/service-workload-keys/{applicationKey}/{keyID}/revoke`
+- `POST /api/identity-management/v1/service-workload-keys/{applicationKey}/{keyID}/revoke`
   revokes one key in that same authenticated Tenant.
 
 The rotation request cannot submit Tenant ID, Subject ID, Audience, or Grants.
@@ -209,7 +250,7 @@ audience, expiry, authorization revision, and exact grant rather than merely
 checking the signature.
 
 Go services will consume Service Principal tokens through
-`github.com/domainry/praxis-identity/serviceidentity`. The package is implemented
+`github.com/domainry/praxis-identity-sdk/serviceidentity`. The package is implemented
 in this repository but has not been published as a Go module version yet, so
 other repositories must not import it through `replace`, a local path, vendor,
 or copied source. The package owns

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { render, screen, waitFor } from "@testing-library/react";
 import React from "react";
-import { workloadKeyPermissions } from "./api";
+import { workloadKeyPermissions } from "./project-client";
 import { WorkloadKeysPage } from "./WorkloadKeysPage";
 import type { PraxisIdentityHost } from "./contracts";
 
@@ -30,6 +30,7 @@ describe("WorkloadKeysPage", () => {
     };
     const host: PraxisIdentityHost = {
       locale: "en-US",
+      requestActionAssurance: async () => "assurance-receipt",
       hasCapability: (permission) => permission === workloadKeyPermissions.read,
       request,
     };
@@ -48,7 +49,7 @@ describe("WorkloadKeysPage", () => {
       requestCount += 1;
       throw new Error("unexpected request");
     };
-    const host: PraxisIdentityHost = { locale: "zh-CN", hasCapability: () => false, request };
+    const host: PraxisIdentityHost = { locale: "zh-CN", requestActionAssurance: async () => "assurance-receipt", hasCapability: () => false, request };
     render(<WorkloadKeysPage host={host} />);
     await waitFor(() => assert.ok(screen.getByText("当前账号没有管理工作负载密钥的权限。")));
     assert.equal(requestCount, 0);

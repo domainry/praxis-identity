@@ -1,0 +1,333 @@
+{
+  "contract_version": "product-interaction-research.v1",
+  "change_class": "task_flow",
+  "researched_on": "2026-12-13",
+  "research_question": "How should an enterprise administrator verify and apply one sensitive access change without losing collection context?",
+  "sources": [
+    {
+      "id": "nist-otp-assurance",
+      "product": "NIST Digital Identity Guidelines",
+      "title": "Authentication and Authenticator Management",
+      "url": "https://pages.nist.gov/800-63-4/sp800-63b.html",
+      "source_type": "official_docs",
+      "accessed_on": "2026-12-13",
+      "observed_patterns": [
+        "Accept a valid OTP once.",
+        "Use an authenticated protected channel for OTP collection."
+      ],
+      "journey_ids": [
+        "verify-access-review-decision"
+      ]
+    },
+    {
+      "id": "owasp-transaction-authorization",
+      "product": "OWASP Cheat Sheet Series",
+      "title": "Transaction Authorization",
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html",
+      "source_type": "official_docs",
+      "accessed_on": "2026-12-13",
+      "observed_patterns": [
+        "Keep significant operation details visible during confirmation.",
+        "Validate and atomically consume the challenge at execution."
+      ],
+      "journey_ids": [
+        "verify-resource-delegation",
+        "verify-member-factor-revocation"
+      ]
+    },
+    {
+      "id": "radix-controlled-alert-dialog",
+      "product": "Radix Primitives",
+      "title": "Alert Dialog",
+      "url": "https://www.radix-ui.com/primitives/docs/components/alert-dialog",
+      "source_type": "official_docs",
+      "accessed_on": "2026-12-13",
+      "observed_patterns": [
+        "Keep an asynchronous confirmation dialog open until the operation completes.",
+        "Give the alert dialog an accessible title and description."
+      ],
+      "journey_ids": [
+        "verify-access-review-decision",
+        "verify-resource-delegation",
+        "verify-member-factor-revocation"
+      ]
+    }
+  ],
+  "decisions": {
+    "adopt": [
+      {
+        "pattern": "Accept a valid challenge once and direct the reviewer to the labeled code field.",
+        "source_ids": [
+          "nist-otp-assurance",
+          "radix-controlled-alert-dialog"
+        ],
+        "journey_ids": [
+          "verify-access-review-decision"
+        ],
+        "reason": "The IdP alone verifies the authentication factor and the action remains visible until confirmation."
+      }
+    ],
+    "adapt": [
+      {
+        "pattern": "Keep the original delegation form or revocation details visible and frozen while the user enters the verification code.",
+        "source_ids": [
+          "owasp-transaction-authorization",
+          "radix-controlled-alert-dialog"
+        ],
+        "journey_ids": [
+          "verify-resource-delegation"
+        ],
+        "reason": "The operator can confirm the service account, workspace, and purpose before submitting. Editing requires a fresh challenge."
+      },
+      {
+        "pattern": "Present verification in the existing access-change confirmation and bind it to the frozen decision.",
+        "source_ids": [
+          "nist-otp-assurance",
+          "radix-controlled-alert-dialog"
+        ],
+        "journey_ids": [
+          "verify-access-review-decision"
+        ],
+        "reason": "The administrator can review the exact change before entering the code, and a pending write cannot retarget the challenge."
+      },
+      {
+        "pattern": "Keep the member and factor visible in a controlled destructive confirmation while the administrator verifies the operation.",
+        "source_ids": [
+          "owasp-transaction-authorization",
+          "radix-controlled-alert-dialog"
+        ],
+        "journey_ids": [
+          "verify-member-factor-revocation"
+        ],
+        "reason": "The challenge is bound to the exact member and factor before OTP verification."
+      }
+    ],
+    "reject": [
+      {
+        "pattern": "Close the confirmation immediately or reuse its verification for a different decision.",
+        "source_ids": [
+          "nist-otp-assurance",
+          "radix-controlled-alert-dialog"
+        ],
+        "journey_ids": [
+          "verify-access-review-decision"
+        ],
+        "reason": "A pending, failed, or retargeted change must remain visibly distinct from success."
+      }
+    ]
+  },
+  "journeys": [
+    {
+      "id": "verify-access-review-decision",
+      "priority": "primary",
+      "actor": "Enterprise access reviewer",
+      "context": "Authenticated tenant and pending access review item",
+      "trigger": "The reviewer selects revoke, reduce scope, or set expiration",
+      "desired_outcome": "Identity applies one verified change to the intended item and records the decision",
+      "frequency": "periodic",
+      "entry_point": "/access-policies",
+      "source_ids": [
+        "nist-otp-assurance",
+        "radix-controlled-alert-dialog"
+      ],
+      "steps": [
+        {
+          "id": "confirm-scope",
+          "intent": "Inspect the actor, target and change",
+          "control": "Submit decision",
+          "system_response": "Open the confirmation with the change frozen",
+          "visible_result": "The dialog displays the target and impact before sending a challenge"
+        },
+        {
+          "id": "verify-apply",
+          "intent": "Verify and apply the exact reviewed change",
+          "control": "Continue to verification, then Verify and apply",
+          "system_response": "Bind a short-lived challenge to the decision and consume it once on submission",
+          "visible_result": "The list refreshes after the decision completes"
+        }
+      ],
+      "success_state": "The reviewed item reflects the decision and the confirmation closes",
+      "error_state": "The confirmation shows a localized verification failure without exposing Identity internals",
+      "recovery": "Retry the code, start verification again with the same decision key, or refresh after a version conflict",
+      "desktop_acceptance": [
+        "Focus moves to the labeled verification input after the challenge starts."
+      ],
+      "narrow_acceptance": [
+        "Verification remains in the same modal and retains a visible cancel action."
+      ]
+    },
+    {
+      "id": "verify-resource-delegation",
+      "priority": "primary",
+      "actor": "Authenticated workspace owner",
+      "context": "Tenant-scoped delegation collection",
+      "trigger": "The user opens New delegation or Revoke delegation",
+      "desired_outcome": "Identity applies one verified change and updates the collection",
+      "frequency": "periodic",
+      "entry_point": "/identity/resource-delegations",
+      "source_ids": [
+        "owasp-transaction-authorization",
+        "radix-controlled-alert-dialog"
+      ],
+      "steps": [
+        {
+          "id": "bind-delegation",
+          "intent": "Review operation details",
+          "control": "Continue to verification",
+          "system_response": "Bind a challenge to the displayed operation",
+          "visible_result": "The details remain visible and a verification field appears"
+        },
+        {
+          "id": "apply-delegation",
+          "intent": "Verify and apply one operation",
+          "control": "Create delegation or Revoke delegation",
+          "system_response": "Verify the code and consume the challenge with the database mutation",
+          "visible_result": "The updated delegation appears in the list"
+        }
+      ],
+      "success_state": "The list and details reflect the new state",
+      "error_state": "The verification field remains open with a localized response",
+      "recovery": "Enter a fresh code or choose Edit details to start another challenge",
+      "desktop_acceptance": [
+        "Focus moves to the labeled verification field, and relevant operation details remain visible"
+      ],
+      "narrow_acceptance": [
+        "The code, verification button, and cancel action remain reachable in the dialog"
+      ]
+    },
+    {
+      "id": "verify-member-factor-revocation",
+      "priority": "primary",
+      "actor": "Authorized membership administrator",
+      "context": "The selected member belongs to the administrator’s permitted data scope",
+      "trigger": "Choose Revoke in the member’s Account security dialog",
+      "desired_outcome": "Revoke the selected member factor and refresh its status",
+      "frequency": "rare",
+      "entry_point": "/members",
+      "source_ids": [
+        "owasp-transaction-authorization",
+        "radix-controlled-alert-dialog"
+      ],
+      "steps": [
+        {
+          "id": "bind-member-factor",
+          "intent": "Review the member and registered factor",
+          "control": "Continue to verification",
+          "system_response": "Create a challenge bound to this member, factor, operation, and administrator",
+          "visible_result": "Show the authenticator code field in the same dialog"
+        },
+        {
+          "id": "revoke-bound-factor",
+          "intent": "Verify that exact revocation",
+          "control": "Verify and revoke",
+          "system_response": "Consume the challenge and ask Identity to revoke the factor within the current data scope",
+          "visible_result": "Refresh the factor as revoked"
+        }
+      ],
+      "success_state": "The selected factor is shown as revoked after readback",
+      "error_state": "The confirmation stays open with the localized rejection",
+      "recovery": "Retry the code or start verification again",
+      "desktop_acceptance": [
+        "The code field receives focus and the member and factor remain visible"
+      ],
+      "narrow_acceptance": [
+        "The dialog keeps its verification and cancel actions reachable"
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "path": "/access-policies",
+      "mode": "execute",
+      "surface": "list",
+      "journey_ids": [
+        "verify-access-review-decision"
+      ],
+      "primary_action": "Start access review",
+      "secondary_actions": [
+        "Open item details",
+        "Submit decision",
+        "Continue to verification",
+        "Verify and apply",
+        "Start verification again"
+      ],
+      "default_state": "Tenant-scoped review item collection",
+      "loading_state": "Retain the toolbar and show the collection loading state",
+      "empty_state": "Offer an authorized reviewer the action to start a review",
+      "error_state": "Keep the current form open and show the localized validation, conflict or verification outcome",
+      "recovery_state": "Retry verification with the same decision key or refresh a changed item",
+      "list_contract": {
+        "primary_collection": true,
+        "create_edit_presentation": "dialog",
+        "editor_body": "scrollable",
+        "editor_actions": "fixed",
+        "required_actions": [
+          "submit",
+          "cancel"
+        ]
+      }
+    },
+    {
+      "path": "/identity/resource-delegations",
+      "mode": "execute",
+      "surface": "list",
+      "journey_ids": [
+        "verify-resource-delegation"
+      ],
+      "primary_action": "New delegation",
+      "secondary_actions": [
+        "Open details",
+        "Revoke delegation",
+        "Continue to verification",
+        "Edit details"
+      ],
+      "default_state": "Current user's delegations",
+      "loading_state": "Keep the list toolbar visible while requests complete",
+      "empty_state": "Offer New delegation when the user has permission",
+      "error_state": "Show the localized error inside the dialog",
+      "recovery_state": "Retry code verification or start a new challenge",
+      "list_contract": {
+        "primary_collection": true,
+        "create_edit_presentation": "dialog",
+        "editor_body": "scrollable",
+        "editor_actions": "fixed",
+        "required_actions": [
+          "submit",
+          "cancel"
+        ]
+      }
+    },
+    {
+      "path": "/members",
+      "mode": "execute",
+      "surface": "list",
+      "journey_ids": [
+        "verify-member-factor-revocation"
+      ],
+      "primary_action": "Add member",
+      "secondary_actions": [
+        "Member details",
+        "Account security",
+        "Revoke",
+        "Continue to verification",
+        "Verify and revoke"
+      ],
+      "default_state": "Tenant-scoped member collection",
+      "loading_state": "Retain members toolbar while loading",
+      "empty_state": "Offer Add member when authorized",
+      "error_state": "Keep the factor confirmation open with a localized error",
+      "recovery_state": "Verify again or reopen the refreshed member profile",
+      "list_contract": {
+        "primary_collection": true,
+        "create_edit_presentation": "dialog",
+        "editor_body": "scrollable",
+        "editor_actions": "fixed",
+        "required_actions": [
+          "submit",
+          "cancel"
+        ]
+      }
+    }
+  ],
+  "assumptions": []
+}

@@ -11,8 +11,7 @@ import {
   Search,
   ShieldCheck,
 } from "lucide-react";
-import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ApiFailure } from "./api";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,24 +24,27 @@ import {
   Field,
   Input,
   Select,
+  SelectOption,
 } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 import {
-  OrganizationClient,
+  ApiFailure,
+  organizationClient,
   organizationNodeTypes,
   organizationPermissions,
+  type OrganizationPage,
   type OrganizationNodeType,
   type OrganizationStatus,
   type OrganizationUnit,
   type OrganizationUnitInput,
-} from "./organizations-api";
+} from "./project-client";
 
 type LoadState = "loading" | "ready" | "error" | "denied";
 
 export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
   const i18n = useMemo(() => translator(host.locale), [host.locale]);
-  const client = useMemo(() => new OrganizationClient(host), [host]);
+  const client = useMemo(() => organizationClient(host), [host]);
   const mayRead = host.hasCapability(organizationPermissions.read);
   const mayCreate = host.hasCapability(organizationPermissions.create);
   const mayUpdate = host.hasCapability(organizationPermissions.get) && host.hasCapability(organizationPermissions.update);
@@ -50,7 +52,14 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
   const [failure, setFailure] = useState<ApiFailure>();
   const [items, setItems] = useState<OrganizationUnit[]>([]);
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [status, setStatus] = useState<"all" | OrganizationStatus>("all");
+  const [afterId, setAfterId] = useState<string>();
+  const [backStack, setBackStack] = useState<string[]>([]);
+  const [pageTotal, setPageTotal] = useState(0);
+  const [hasNextPage, setHasNextPage] = useState(false);
+  const [nextId, setNextId] = useState<string>();
+  const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<OrganizationUnit>();
   const [editing, setEditing] = useState<OrganizationUnit | null>();
   const [statusTarget, setStatusTarget] = useState<OrganizationUnit>();
@@ -68,12 +77,19 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
       return;
     }
     try {
-      const value = await client.list();
+      const value = await client.list({
+        ...(afterId ? { afterId } : {}),
+        pageSize: 50,
+        ...(deferredQuery.trim() ? { search: deferredQuery.trim() } : {}),
+        ...(status === "all" ? {} : { status }),
+      });
       if (requestSequence.current !== sequence) return;
-      const ordered = value.sort(compareHierarchy);
-      setItems(ordered);
+      setItems(value.items);
+      setPageTotal(value.total);
+      setHasNextPage(value.hasNext);
+      setNextId(value.nextId);
       setLoadState("ready");
-      return ordered;
+      return value.items;
     } catch (error) {
       if (requestSequence.current !== sequence) return;
       const apiFailure = error instanceof ApiFailure ? error : new ApiFailure(0, "network_error");
@@ -81,22 +97,12 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
       setLoadState(apiFailure.status === 403 ? "denied" : "error");
       return undefined;
     }
-  }, [client, mayRead]);
+  }, [afterId, client, deferredQuery, mayRead, revision, status]);
 
   useEffect(() => {
     void load();
     return () => { requestSequence.current += 1; };
   }, [load]);
-
-  const filtered = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase(i18n.locale);
-    return items.filter((item) => {
-      if (status !== "all" && item.status !== status) return false;
-      if (!normalized) return true;
-      return [item.name, item.code, item.nodeType, item.path]
-        .some((value) => value.toLocaleLowerCase(i18n.locale).includes(normalized));
-    });
-  }, [i18n.locale, items, query, status]);
 
   const openDetails = useCallback((item: OrganizationUnit) => setSelected(item), []);
   const columns = useMemo<ColumnDef<OrganizationUnit>[]>(() => [
@@ -124,14 +130,26 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
       ),
     },
   ], [i18n, openDetails]);
-  const table = useReactTable({ data: filtered, columns, getCoreRowModel: getCoreRowModel() });
+  const table = useReactTable({ data: items, columns, getCoreRowModel: getCoreRowModel() });
+
+  const resetPagination = useCallback(() => {
+    setAfterId(undefined);
+    setBackStack([]);
+  }, []);
+
+  const loadParentCandidates = useCallback((search: string, signal?: AbortSignal): Promise<OrganizationPage> => client.list({
+    pageSize: 200,
+    ...(search.trim() ? { search: search.trim() } : {}),
+    status: "active",
+  }, signal), [client]);
 
   const save = async (value: OrganizationUnitInput) => {
-    const savedId = editing ? await client.update(editing, value) : await client.create(value);
+    const saved = editing ? await client.update(editing, value) : await client.create(value);
     setEditing(undefined);
     setNotice(i18n.text("organizationSaved"));
-    const latest = await load();
-    setSelected(latest?.find((item) => item.organizationUnitId === savedId));
+    setSelected(saved);
+    resetPagination();
+    setRevision((current) => current + 1);
   };
 
   const changeStatus = async () => {
@@ -142,7 +160,8 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
       setStatusTarget(undefined);
       setSelected(undefined);
       setNotice(i18n.text("organizationStatusUpdated"));
-      await load();
+      resetPagination();
+      setRevision((current) => current + 1);
     } catch (error) {
       setFailure(error instanceof ApiFailure ? error : new ApiFailure(0, "network_error"));
       setStatusTarget(undefined);
@@ -150,14 +169,14 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
   };
 
   return (
-    <main className="pi-page" lang={i18n.locale}>
+    <main className="pi-page" lang={i18n.locale} data-product-list-page>
       <header className="pi-page-header">
         <div>
           <p className="pi-eyebrow">Praxis Identity</p>
           <h1>{i18n.text("organizationsTitle")}</h1>
           <p className="pi-page-description">{i18n.text("organizationsDescription")}</p>
         </div>
-        <Button ref={primaryAction} variant="primary" disabled={!mayCreate} onClick={() => setEditing(null)} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined}>
+        <Button ref={primaryAction} variant="primary" disabled={!mayCreate} onClick={() => setEditing(null)} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create">
           <Plus aria-hidden="true" size={17} />{i18n.text("createOrganization")}
         </Button>
       </header>
@@ -168,44 +187,57 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
         <span className="pi-read-only"><Network aria-hidden="true" size={14} />{i18n.text("tenantScoped")}</span>
       </section>
 
-      {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><button onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</button></div> : null}
+      {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><Button unstyled onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</Button></div> : null}
       {failure && loadState === "ready" ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{organizationFailureMessage(failure, i18n)}</div> : null}
 
-      <section className="pi-workspace" aria-label={i18n.text("organizationsTitle")}>
-        <div className="pi-toolbar">
+      <section className="pi-workspace" aria-label={i18n.text("organizationsTitle")} data-product-list-primary>
+        <div className="pi-toolbar" data-product-list-query>
           <label className="pi-search">
             <span className="pi-sr-only">{i18n.text("organizationSearchLabel")}</span>
             <Search aria-hidden="true" size={16} />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={i18n.text("organizationSearchPlaceholder")} />
+            <Input unstyled value={query} maxLength={256} onChange={(event) => { setQuery(event.target.value); resetPagination(); }} placeholder={i18n.text("organizationSearchPlaceholder")} />
           </label>
           <label className="pi-filter">
             <span>{i18n.text("organizationStatusFilter")}</span>
-            <Select value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
-              <option value="all">{i18n.text("allOrganizationStatuses")}</option>
-              <option value="active">{i18n.text("active")}</option>
-              <option value="disabled">{i18n.text("organizationDisabled")}</option>
+            <Select value={status} onChange={(event) => { setStatus(event.target.value as typeof status); resetPagination(); }}>
+              <SelectOption value="all">{i18n.text("allOrganizationStatuses")}</SelectOption>
+              <SelectOption value="active">{i18n.text("active")}</SelectOption>
+              <SelectOption value="disabled">{i18n.text("organizationDisabled")}</SelectOption>
             </Select>
           </label>
-          <span className="pi-current-page">{filtered.length} / {items.length}</span>
-          <Button variant="ghost" onClick={() => void load()} disabled={loadState === "loading"}><RefreshCw aria-hidden="true" size={16} />{i18n.text("refresh")}</Button>
+          <span className="pi-current-page">{i18n.text("organizationResultCount", { visible: items.length, total: pageTotal })}</span>
+          <Button variant="ghost" onClick={() => setRevision((current) => current + 1)} disabled={loadState === "loading"}><RefreshCw aria-hidden="true" size={16} />{i18n.text("refresh")}</Button>
         </div>
 
         <div className="pi-table-region" aria-live="polite" aria-busy={loadState === "loading"}>
           {loadState === "loading" ? <StatePanel kind="loading" title={i18n.text("organizationLoading")} /> : null}
           {loadState === "denied" ? <StatePanel kind="error" title={i18n.text("organizationForbidden")} /> : null}
           {loadState === "error" ? <StatePanel kind="error" title={organizationFailureMessage(failure, i18n)} action={<Button onClick={() => void load()}>{i18n.text("retry")}</Button>} /> : null}
-          {loadState === "ready" && items.length === 0 ? <StatePanel kind="empty" title={i18n.text("organizationEmptyTitle")} body={i18n.text("organizationEmptyBody")} action={mayCreate ? <Button variant="primary" onClick={() => setEditing(null)}>{i18n.text("createOrganization")}</Button> : undefined} /> : null}
-          {loadState === "ready" && items.length > 0 && filtered.length === 0 ? <StatePanel kind="empty" title={i18n.text("organizationNoMatchesTitle")} body={i18n.text("organizationNoMatchesBody")} /> : null}
-          {loadState === "ready" && filtered.length > 0 ? (
+          {loadState === "ready" && items.length === 0 && !deferredQuery.trim() && status === "all" ? <StatePanel kind="empty" title={i18n.text("organizationEmptyTitle")} body={i18n.text("organizationEmptyBody")} action={mayCreate ? <Button variant="primary" onClick={() => setEditing(null)} data-product-list-editor-trigger="create">{i18n.text("createOrganization")}</Button> : undefined} /> : null}
+          {loadState === "ready" && items.length === 0 && (Boolean(deferredQuery.trim()) || status !== "all") ? <StatePanel kind="empty" title={i18n.text("organizationNoMatchesTitle")} body={i18n.text("organizationNoMatchesBody")} /> : null}
+          {loadState === "ready" && items.length > 0 ? (
             <>
               <table className="pi-table">
                 <thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead>
                 <tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.organizationUnitId} tabIndex={0} onClick={() => openDetails(row.original)} onKeyDown={(event) => { if (event.key === "Enter") openDetails(row.original); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody>
               </table>
-              <div className="pi-mobile-list">{filtered.map((item) => <button className="pi-mobile-card" key={item.organizationUnitId} onClick={() => openDetails(item)}><span><strong>{item.name}</strong><OrganizationStatusBadge status={item.status} i18n={i18n} /></span><small>{item.code} · {item.nodeType}</small><small className="pi-code">{item.path}</small></button>)}</div>
+              <div className="pi-mobile-list">{items.map((item) => <Button unstyled className="pi-mobile-card" key={item.organizationUnitId} onClick={() => openDetails(item)}><span><strong>{item.name}</strong><OrganizationStatusBadge status={item.status} i18n={i18n} /></span><small>{item.code} · {item.nodeType}</small><small className="pi-code">{item.path}</small></Button>)}</div>
             </>
           ) : null}
         </div>
+        {loadState === "ready" ? <div className="pi-pagination" aria-label={i18n.text("pageNumber", { page: backStack.length + 1 })}>
+          <Button disabled={backStack.length === 0} onClick={() => {
+            const previous = backStack[backStack.length - 1] ?? "";
+            setBackStack((current) => current.slice(0, -1));
+            setAfterId(previous || undefined);
+          }}>{i18n.text("previousPage")}</Button>
+          <span>{i18n.text("pageNumber", { page: backStack.length + 1 })}</span>
+          <Button disabled={!hasNextPage || !nextId} onClick={() => {
+            if (!nextId) return;
+            setBackStack((current) => [...current, afterId ?? ""]);
+            setAfterId(nextId);
+          }}>{i18n.text("nextPage")}</Button>
+        </div> : null}
       </section>
 
       <OrganizationDrawer
@@ -216,16 +248,17 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
         onEdit={(item) => { setSelected(undefined); setEditing(item); }}
         onChangeStatus={(item) => setStatusTarget(item)}
       />
-      <OrganizationEditor open={editing !== undefined} record={editing ?? null} organizations={items} i18n={i18n} onOpenChange={(open) => { if (!open) setEditing(undefined); }} onSave={save} />
+      <OrganizationEditor open={editing !== undefined} record={editing ?? null} organizations={items} loadParentCandidates={loadParentCandidates} i18n={i18n} onOpenChange={(open) => { if (!open) setEditing(undefined); }} onSave={save} />
       <StatusDialog target={statusTarget} i18n={i18n} onClose={() => setStatusTarget(undefined)} onConfirm={() => void changeStatus()} />
     </main>
   );
 }
 
-function OrganizationEditor({ open, record, organizations, i18n, onOpenChange, onSave }: {
+function OrganizationEditor({ open, record, organizations, loadParentCandidates, i18n, onOpenChange, onSave }: {
   open: boolean;
   record: OrganizationUnit | null;
   organizations: OrganizationUnit[];
+  loadParentCandidates(search: string, signal?: AbortSignal): Promise<OrganizationPage>;
   i18n: Translator;
   onOpenChange(open: boolean): void;
   onSave(value: OrganizationUnitInput): Promise<void>;
@@ -234,6 +267,10 @@ function OrganizationEditor({ open, record, organizations, i18n, onOpenChange, o
   const [errors, setErrors] = useState<Partial<Record<keyof OrganizationUnitInput, string>>>({});
   const [failure, setFailure] = useState<ApiFailure>();
   const [submitting, setSubmitting] = useState(false);
+  const [parentQuery, setParentQuery] = useState("");
+  const [parentCandidates, setParentCandidates] = useState<OrganizationUnit[]>([]);
+  const [parentTotal, setParentTotal] = useState(0);
+  const [parentsLoading, setParentsLoading] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -241,9 +278,31 @@ function OrganizationEditor({ open, record, organizations, i18n, onOpenChange, o
     setErrors({});
     setFailure(undefined);
     setSubmitting(false);
+    setParentQuery("");
   }, [open, record]);
 
-  const parentCandidates = organizations.filter((item) => item.status === "active" && item.organizationUnitId !== record?.organizationUnitId && !item.ancestorIds.includes(record?.organizationUnitId ?? ""));
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      setParentsLoading(true);
+      void loadParentCandidates(parentQuery, controller.signal).then((page) => {
+        setParentCandidates(page.items);
+        setParentTotal(page.total);
+      }).catch((error: unknown) => {
+        if (!controller.signal.aborted) setFailure(error instanceof ApiFailure ? error : new ApiFailure(0, "network_error"));
+      }).finally(() => {
+        if (!controller.signal.aborted) setParentsLoading(false);
+      });
+    }, 200);
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [loadParentCandidates, open, parentQuery]);
+
+  const selectableParents = parentCandidates.filter((item) => item.organizationUnitId !== record?.organizationUnitId && !item.ancestorIds.includes(record?.organizationUnitId ?? ""));
+  const currentParent = record?.parentId ? organizations.find((item) => item.organizationUnitId === record.parentId) : undefined;
+  if (record?.parentId && !selectableParents.some((item) => item.organizationUnitId === record.parentId)) {
+    selectableParents.unshift(currentParent ?? { ...record, organizationUnitId: record.parentId, name: record.parentId, code: record.parentId, parentId: undefined });
+  }
   const update = <Key extends keyof OrganizationUnitInput>(key: Key, value: OrganizationUnitInput[Key]) => setValues((current) => ({ ...current, [key]: value }));
 
   const submit = async (event: FormEvent) => {
@@ -263,17 +322,28 @@ function OrganizationEditor({ open, record, organizations, i18n, onOpenChange, o
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>
-      <DialogContent title={record ? i18n.text("editOrganizationTitle") : i18n.text("createOrganizationTitle")} description={i18n.text("organizationEditorDescription")} closeLabel={i18n.text("close")}>
-        <form className="pi-form" onSubmit={submit}>
-          <div className="pi-form-grid">
+      <DialogContent title={record ? i18n.text("editOrganizationTitle") : i18n.text("createOrganizationTitle")} description={i18n.text("organizationEditorDescription")} closeLabel={i18n.text("close")} editor={record ? "edit" : "create"}>
+        <form className="pi-form pi-dialog-editor-form" onSubmit={submit}>
+          <div className="pi-dialog-scroll" data-product-list-editor-scroll>
+            <div className="pi-form-grid">
             <Field label={i18n.text("organization")} help={i18n.text("organizationNameHelp")} error={errors.name} htmlFor="pi-org-name"><Input id="pi-org-name" autoFocus value={values.name} maxLength={256} aria-invalid={Boolean(errors.name)} onChange={(event) => update("name", event.target.value)} /></Field>
             <Field label={i18n.text("organizationCode")} help={i18n.text("organizationCodeHelp")} error={errors.code} htmlFor="pi-org-code"><Input id="pi-org-code" className="pi-code-input" value={values.code} maxLength={128} aria-invalid={Boolean(errors.code)} onChange={(event) => update("code", event.target.value)} /></Field>
-            <Field label={i18n.text("organizationType")} help={i18n.text("organizationTypeHelp")} htmlFor="pi-org-type"><Select id="pi-org-type" value={values.nodeType} onChange={(event) => update("nodeType", event.target.value as OrganizationNodeType)}>{organizationNodeTypes.map((value) => <option key={value} value={value}>{value}</option>)}</Select></Field>
-            <Field label={i18n.text("organizationParent")} help={i18n.text("organizationParentHelp")} htmlFor="pi-org-parent"><Select id="pi-org-parent" value={values.parentId ?? ""} onChange={(event) => update("parentId", event.target.value || undefined)}><option value="">{i18n.text("organizationRoot")}</option>{parentCandidates.sort(compareHierarchy).map((item) => <option key={item.organizationUnitId} value={item.organizationUnitId}>{"—".repeat(Math.min(item.depth, 6))} {item.name} · {item.code}</option>)}</Select></Field>
+            <Field label={i18n.text("organizationType")} help={i18n.text("organizationTypeHelp")} htmlFor="pi-org-type"><Select id="pi-org-type" value={values.nodeType} onChange={(event) => update("nodeType", event.target.value as OrganizationNodeType)}>{organizationNodeTypes.map((value) => <SelectOption key={value} value={value}>{value}</SelectOption>)}</Select></Field>
+            <Field label={i18n.text("organizationParent")} help={i18n.text("organizationParentHelp")} htmlFor="pi-org-parent">
+              <div className="pi-parent-picker">
+                <Input value={parentQuery} maxLength={256} onChange={(event) => setParentQuery(event.target.value)} placeholder={i18n.text("organizationParentSearch")} aria-label={i18n.text("organizationParentSearch")} />
+                <Select id="pi-org-parent" value={values.parentId ?? ""} onChange={(event) => update("parentId", event.target.value || undefined)}>
+                  <SelectOption value="">{i18n.text("organizationRoot")}</SelectOption>
+                  {selectableParents.sort(compareHierarchy).map((item) => <SelectOption key={item.organizationUnitId} value={item.organizationUnitId}>{"—".repeat(Math.min(item.depth, 6))} {item.name} · {item.code}</SelectOption>)}
+                </Select>
+                <small>{parentsLoading ? i18n.text("organizationParentLoading") : i18n.text("organizationParentResults", { visible: selectableParents.length, total: parentTotal })}</small>
+              </div>
+            </Field>
             <Field label={i18n.text("organizationSortOrder")} help={i18n.text("organizationSortOrderHelp")} error={errors.sortOrder} htmlFor="pi-org-sort"><Input id="pi-org-sort" type="number" min={-1_000_000} max={1_000_000} step={1} value={values.sortOrder} aria-invalid={Boolean(errors.sortOrder)} onChange={(event) => update("sortOrder", Number(event.target.value))} /></Field>
+            </div>
+            {failure ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{organizationFailureMessage(failure, i18n)}</div> : null}
           </div>
-          {failure ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{organizationFailureMessage(failure, i18n)}</div> : null}
-          <div className="pi-dialog-actions"><Button type="button" onClick={() => onOpenChange(false)} disabled={submitting}>{i18n.text("cancel")}</Button><Button type="submit" variant="primary" disabled={submitting}>{submitting ? i18n.text("savingOrganization") : i18n.text("saveOrganization")}</Button></div>
+          <div className="pi-dialog-actions" data-product-list-editor-actions><Button type="button" onClick={() => onOpenChange(false)} disabled={submitting} data-product-list-editor-cancel>{i18n.text("cancel")}</Button><Button type="submit" variant="primary" disabled={submitting} data-product-list-editor-submit>{submitting ? i18n.text("savingOrganization") : i18n.text("saveOrganization")}</Button></div>
         </form>
       </DialogContent>
     </Dialog>
@@ -300,7 +370,7 @@ function OrganizationDrawer({ item, i18n, mayUpdate, onClose, onEdit, onChangeSt
           <Definition label={i18n.text("organizationDepth")} value={String(item.depth)} />
           <Definition label={i18n.text("organizationSortOrder")} value={String(item.sortOrder)} />
         </div>
-        {mayUpdate ? <div className="pi-drawer-actions"><Button onClick={() => onChangeStatus(item)}>{item.status === "active" ? i18n.text("disableOrganization") : i18n.text("enableOrganization")}</Button><Button variant="primary" onClick={() => onEdit(item)}><Pencil aria-hidden="true" size={16} />{i18n.text("editOrganization")}</Button></div> : null}
+        {mayUpdate ? <div className="pi-drawer-actions"><Button onClick={() => onChangeStatus(item)}>{item.status === "active" ? i18n.text("disableOrganization") : i18n.text("enableOrganization")}</Button><Button variant="primary" onClick={() => onEdit(item)} data-product-list-editor-trigger="edit"><Pencil aria-hidden="true" size={16} />{i18n.text("editOrganization")}</Button></div> : null}
       </DialogContent> : null}
     </Dialog>
   );

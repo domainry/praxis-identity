@@ -4,7 +4,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { ServiceAccountsPage } from "./ServiceAccountsPage";
 import type { PraxisIdentityHost } from "./contracts";
-import { serviceAccountPermissions } from "./service-accounts-api";
+import { serviceAccountPermissions } from "./project-client";
 
 const page = { items: [{ id: 12, user_id: "svc_build", name: "Build Agent", email: "build@example.com", account_type: "service", org_id: "orgunit_engineering", reporting_path: "/svc_build", status: "active", version: 1, created_at: "2026-12-10T01:00:00Z", updated_at: "2026-12-10T01:00:00Z" }], page_size: 50, total: 1, has_next: false };
 
@@ -13,6 +13,7 @@ describe("ServiceAccountsPage", () => {
     const requests: Array<Parameters<PraxisIdentityHost["request"]>[0]> = [];
     const host: PraxisIdentityHost = {
       locale: "zh-CN",
+      requestActionAssurance: async () => "assurance-receipt",
       hasCapability: (capability) => capability === serviceAccountPermissions.search,
       request: async (input) => { requests.push(input); return new Response(JSON.stringify(page), { headers: { "Content-Type": "application/json" } }); },
     };
@@ -27,7 +28,7 @@ describe("ServiceAccountsPage", () => {
 
   it("does not call the broker without search permission", async () => {
     let calls = 0;
-    const host: PraxisIdentityHost = { locale: "ja-JP", hasCapability: () => false, request: async () => { calls += 1; throw new Error("unexpected request"); } };
+    const host: PraxisIdentityHost = { locale: "ja-JP", requestActionAssurance: async () => "assurance-receipt", hasCapability: () => false, request: async () => { calls += 1; throw new Error("unexpected request"); } };
     render(<ServiceAccountsPage host={host} />);
     await waitFor(() => assert.ok(screen.getByText("サービスアカウントを表示する権限がありません。")));
     assert.equal(calls, 0);

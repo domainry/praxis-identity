@@ -47,6 +47,9 @@ Action 蓝只用于主动作、链接、选中和焦点；状态色必须同时�
 - Panel 只标识真实语义边界，不允许父子同时使用背景、边框、圆角和阴影。
 - Badge 只表达状态；Filter 不做成 Badge；Tab、Button 和 Filter 保持不同形态。
 - Loading/Empty/Error/Denied/Conflict/Success 在同一内容区域切换，减少布局跳动；后端错误只映射稳定 Code。
+- 可信设备页只展示当前租户、当前用户的低敏公钥元数据；注册以 Dialog 解释影响，撤销以 AlertDialog 二次确认，明细进入 Drawer。
+- 可信设备私钥归 Identity Source Owner 管理，保存为 IndexedDB 中不可导出的 `CryptoKey`。Console 只提供瞬时 Action Assurance，不持有、枚举或展示设备私钥。
+- “此浏览器”只能由服务端设备 ID/指纹与本地密钥对完成签名自检后得出，不能依赖可伪造的平台字符串。注册、撤销都必须先获得短时二次认证收据，收据不进入状态、日志或持久化存储。
 
 ## Motion and accessibility
 

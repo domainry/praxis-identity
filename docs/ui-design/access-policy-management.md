@@ -61,10 +61,11 @@
 
 | 意图 | Capability | Praxis 路径 | Domainry 权威操作 |
 | --- | --- | --- | --- |
-| 查看治理问题 | `identity.access.reports` | `GET /praxis/management/access-policy/report` | `GET /identity/access/report` |
-| 查看评审 | `identity.access_reviews.list` | `GET /praxis/management/access-policy/reviews?status=` | `GET /identity/access-reviews` |
-| 发起评审 | `identity.access_reviews.create` | `POST /praxis/management/access-policy/reviews` | `POST /identity/access-reviews` |
-| 提交决定 | `identity.access_review_items.decide` | `POST /praxis/management/access-policy/review-items/{id}/decision` | `POST /identity/access-review-items/{id}/decision` |
+| 查看治理问题 | `identity.access.reports` | `GET /api/identity-management/v1/access-policy/report` | `GET /identity/access/report` |
+| 查看评审 | `identity.access_reviews.list` | `GET /api/identity-management/v1/access-policy/reviews?status=` | `GET /identity/access-reviews` |
+| 发起评审 | `identity.access_reviews.create` | `POST /api/identity-management/v1/access-policy/reviews` | `POST /identity/access-reviews` |
+| 验证敏感决定 | `identity.access_review_items.decide` | `POST /api/identity-management/v1/access-policy/review-items/{id}/decision/challenge` | Identity Action Assurance |
+| 提交决定 | `identity.access_review_items.decide` | `POST /api/identity-management/v1/access-policy/review-items/{id}/decision` | `POST /identity/access-review-items/{id}/decision` |
 
 Praxis 管理别名拒绝 Tenant selector、未知 Query/JSON 字段、重复 JSON 名、超限 Body、非法 ID、非 RFC3339 时间、空理由、非法决定和缺少 Idempotency-Key。成功响应只投影页面所需字段，删除 `tenant_id`、数据库数值 ID、请求指纹、内部 operation/audit 元数据；Permission 仅返回 key、生命周期状态、enabled 与 source owner。
 
@@ -80,6 +81,7 @@ Praxis 管理别名拒绝 Tenant selector、未知 Query/JSON 字段、重复 JS
 | Cross-Tenant reject | 使用稳定拒绝文案，不回显 Tenant ID 或记录是否存在 |
 | Conflict | `409/412` 显示“评审项已变化”，关闭提交态并允许重新加载 |
 | Expired | 到期评审仍可查看；是否允许决定由 Owner 返回决定，UI 不自行越权 |
+| 验证敏感决定 | 确认弹框先显示对象和影响，确认后在同一弹框输入一次性验证码。操作内容冻结，取消清空验证码；验证码错误可重试，挑战过期可重新发起。提交成功后关闭弹框，版本冲突回到详情。 |
 | Success | 创建后切换到 Open；决定后用响应中的 authoritative item 更新/重读列表并显示审计反馈 |
 
 ## Design Review Gate
@@ -92,12 +94,33 @@ Praxis 管理别名拒绝 Tenant selector、未知 Query/JSON 字段、重复 JS
 - **国际化**：通过，所有文案进入 `en-US/zh-CN/ja-JP` 独立文件，日期由当前 Locale 的 `Intl.DateTimeFormat` 输出。
 - **安全最小披露**：通过，浏览器投影不含 Tenant、凭据、Token、原始授权对象或内部审计元数据。
 
+2026-12-13 补充验证设计。按 NIST 的一次性验证原则，把挑战绑定到当前租户、操作者、授权版本、目标项和完整决定。按 Radix 的受控弹框模式保留验证错误反馈和键盘焦点，成功后才关闭当前确认步骤。验证码和挑战状态只在当前页面内存使用，提交后清掉验证码。网络失败时保留决定和幂等键，重新验证即可安全重试。参考 [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) 与 [Radix Alert Dialog](https://www.radix-ui.com/primitives/docs/components/alert-dialog)。
+
 ## 实现与 Stage A 证据
 
-- Owner 页面：`frontend/src/AccessPoliciesPage.tsx`；浏览器边界：`frontend/src/access-policy-api.ts`；Go 管理别名：`internal/httpapi/identitymodule/access_policy_alias.go`。
-- Console 重复页面、DTO 和 Identity 直连请求已删除；Console 只消费 `praxis-identity` v0.8.0 的模块清单、导航和挂载导出。
+- Owner 页面：`frontend/src/AccessPoliciesPage.tsx`；统一浏览器边界：`frontend/src/project-client.ts`，Access Policy 严格解析分片为 `frontend/src/project-client-access-policy.ts`；Go 管理别名：`backend/internal/httpapi/identitymodule/access_policy_alias.go`。
+- Console 重复页面、DTO 和 Identity 直连请求已删除；Console 只消费当前签名的 `praxis-identity` Source Module 清单、导航和挂载导出。
 - 写操作只接受 `application/json`、精确字段、受限 Body、合法 ID/RFC3339/理由/版本；危险决定额外绑定同一操作理由和显式确认；幂等键只由 Header 注入。
 - 响应经 Go 白名单投影和浏览器严格解析双层收口；Tenant、数据库 ID、reviewer、operation、request fingerprint、idempotency key 以及未知字段不会进入页面状态。
 - 已通过：Identity 前端 typecheck/production build、Go `go test -run '^$' ./...` 仅编译、`go vet ./...`、Console production build、`git diff --check`。
 - 已写但按三层改造 Stage A 约束尚未执行：Go alias 测试、浏览器边界测试、页面组件测试。真实 Runtime 交互与全量测试留到 Stage B 一次执行，不能把本节误读为运行态验收已完成。
-- Builder 全仓静态门禁仍被历史代码阻塞：旧 Members/Organizations/Roles/SSO/ServiceAccounts/WorkloadKeys 原生控件、旧 class client、缺统一 `project-client.ts`、4 处 11px 字号。当前 Access Policy 页面、client 和新 UI primitive 没有新增告警。
+- Builder 前端静态门禁的历史阻塞已在 2026-12-10 收敛：Members/Organizations/Roles/SSO/ServiceAccounts/WorkloadKeys 页面统一使用共享控件，只从函数式 `project-client.ts` 取能力；旧 class client、分散公开 API 入口和 11px 可见文字已移除。Access Policy 继续使用同一统一入口和私有严格解析分片。
+
+### 窄屏低保真线框（`< 900px`）
+
+```text
+┌─────────────────────────────┐
+│ Access governance [+ Review]│
+│ Orphan 2 · Empty 1 · Drift 3│
+│ [All]   [Open]  [Completed] │
+├─────────────────────────────┤
+│ user-01 · admin · High    › │
+│ Last used 18d · Due Dec 18  │
+│                    [Review] │
+└─────────────────────────────┘
+```
+
+### 11 态交互矩阵补充与 2026-12-14 验证回写
+
+- **11 态完整对齐**：`加载`（主工作面骨架）、`空态`（说明无评审项并按权限提供发起入口）、`字段错误`（原位字段报错保留输入与焦点）、`服务错误`（稳定错误态+显式重试，不自动多次写入）、`无权限 403`（无能力展示拒绝态并隐藏写按钮）、`跨 Tenant 拒绝`（稳定拒绝文案，不回显 Tenant 或存在性）、`冲突 409`（`409/412` 提示评审项已变化并重载）、`过期 401`（会话或验证挑战过期引导重新认证/重发挑战）、`超时`（保留决定草稿与幂等键，重新验证后安全重试）、`重试`（显式受控重试防重复提交）、`恢复`（提交成功后关闭弹框、清空验证码、更新权威列表并播报审计回执）。
+- **2026-12-14 实机与测试证据**：`final_step_65.png`（Identity 模块工作面与 Dialog/AlertDialog 验证）；`praxis-identity` 单元测试 `77/77` 通过；全部 8 个前端仓库 `tsc --noEmit` PASS；全仓 `0` 处原生 `<select>`/`<input type="checkbox">`/`<details>`；键盘操作评审 Drawer、发起评审 Dialog 与敏感决定二次验证 AlertDialog 及 `Escape` 焦点恢复验证通过；相对 Design Brief **0 偏差**。

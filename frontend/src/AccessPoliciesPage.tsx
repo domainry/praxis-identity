@@ -4,17 +4,19 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEven
 import {
   accessPolicyClient,
   accessPolicyPermissions,
+  newAccessReviewDecisionKey,
+  type AccessReviewChallenge,
+  type DecideAccessReviewInput,
   type AccessGovernanceReport,
   type AccessReview,
   type AccessReviewDecision,
   type AccessReviewItem,
   type AccessReviewStatus,
   type AccessPolicyClient,
-} from "./access-policy-api";
-import { ApiFailure } from "./api";
+  ApiFailure,
+} from "./project-client";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   Badge,
@@ -25,6 +27,7 @@ import {
   Input,
   Select,
   Textarea,
+  useDialogReturnFocus,
 } from "./components/ui";
 import { SelectOption } from "./components/ui/select-option";
 import type { PraxisIdentityHost } from "./contracts";
@@ -53,6 +56,7 @@ export function AccessPoliciesPage({ host }: { host: PraxisIdentityHost }) {
   const [selected, setSelected] = useState<ReviewRow>();
   const [notice, setNotice] = useState<string>();
   const sequence = useRef(0);
+  const createReviewFocus = useDialogReturnFocus();
 
   const load = useCallback(async (signal?: AbortSignal) => {
     const current = ++sequence.current;
@@ -119,8 +123,8 @@ export function AccessPoliciesPage({ host }: { host: PraxisIdentityHost }) {
     await load();
   };
 
-  return <main className="pi-page" lang={i18n.locale}>
-    <header className="pi-page-header"><div><p className="pi-eyebrow">Praxis Identity</p><h1>{i18n.text("accessTitle")}</h1><p className="pi-page-description">{i18n.text("accessDescription")}</p></div><Button variant="primary" disabled={!mayCreate} onClick={() => setCreating(true)} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined}><Plus aria-hidden="true" size={17} />{i18n.text("accessStartReview")}</Button></header>
+  return <main className="pi-page" lang={i18n.locale} data-product-list-page>
+    <header className="pi-page-header"><div><p className="pi-eyebrow">Praxis Identity</p><h1>{i18n.text("accessTitle")}</h1><p className="pi-page-description">{i18n.text("accessDescription")}</p></div><Button variant="primary" disabled={!mayCreate} onClick={(event) => { createReviewFocus.remember(event.currentTarget); setCreating(true); }} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined}><Plus aria-hidden="true" size={17} />{i18n.text("accessStartReview")}</Button></header>
     <section className="pi-authority" aria-labelledby="pi-access-authority-title"><ShieldCheck aria-hidden="true" size={19} /><div><h2 id="pi-access-authority-title">{i18n.text("accessAuthorityTitle")}</h2><p>{i18n.text("accessAuthorityBody")}</p></div><span className="pi-read-only">{i18n.text("tenantScoped")}</span></section>
     {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><Button variant="ghost" aria-label={i18n.text("close")} onClick={() => setNotice(undefined)}>×</Button></div> : null}
 
@@ -129,22 +133,22 @@ export function AccessPoliciesPage({ host }: { host: PraxisIdentityHost }) {
       <div className="pi-access-metrics">{issues.map((issue) => <div key={issue.key}><span>{issue.label}</span><strong>{state === "loading" ? "—" : issue.count}</strong></div>)}</div>
     </section> : null}
 
-    <section className="pi-workspace" aria-label={i18n.text("accessReviews")}>
+    <section className="pi-workspace" aria-label={i18n.text("accessReviews")} data-product-list-primary>
       <div className="pi-toolbar pi-access-toolbar"><div className="pi-tabs" role="tablist" aria-label={i18n.text("accessReviewStatus")}>{(["all", "open", "completed"] as const).map((value) => <Button key={value} variant={status === value ? "primary" : "ghost"} role="tab" aria-selected={status === value} onClick={() => setStatus(value)}>{i18n.text(value === "all" ? "all" : value === "open" ? "accessOpen" : "accessCompleted")}</Button>)}</div><span className="pi-current-page">{i18n.text("accessPendingCount", { count: openCount, total: rows.length })}</span><Button variant="ghost" onClick={() => void load()} disabled={state === "loading"}><RefreshCw aria-hidden="true" size={16} />{i18n.text("refresh")}</Button></div>
       <div className="pi-table-region" aria-live="polite" aria-busy={state === "loading"}>
         {state === "loading" ? <AccessState title={i18n.text("accessLoading")} /> : null}
         {state === "denied" ? <AccessState kind="error" title={i18n.text("accessForbidden")} body={i18n.text("accessForbiddenBody")} /> : null}
         {state === "error" ? <AccessState kind="error" title={accessFailure(failure, i18n)} action={<Button onClick={() => void load()}>{i18n.text("retry")}</Button>} /> : null}
-        {state === "ready" && rows.length === 0 ? <AccessState title={i18n.text("accessEmptyTitle")} body={i18n.text("accessEmptyBody")} action={mayCreate ? <Button variant="primary" onClick={() => setCreating(true)}>{i18n.text("accessStartReview")}</Button> : undefined} /> : null}
+        {state === "ready" && rows.length === 0 ? <AccessState title={i18n.text("accessEmptyTitle")} body={i18n.text("accessEmptyBody")} /> : null}
         {state === "ready" && rows.length > 0 ? <><table className="pi-table pi-access-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.item.reviewItemId}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{rows.map((row) => <Button className="pi-mobile-card pi-access-mobile-card" key={row.item.reviewItemId} onClick={() => openReview(row)}><span><strong>{row.item.userId}</strong><Badge tone={priorityTone(row.item.priority)}>{i18n.text(priorityKey(row.item.priority))}</Badge></span><small>{row.item.roleKey} · {i18n.text(riskKey(row.item.riskLevel))}</small><small>{i18n.text("accessDue")}: {formatDate(row.review.dueAt, i18n)}</small></Button>)}</div></> : null}
       </div>
     </section>
-    <CreateReviewDialog open={creating} client={client} i18n={i18n} onClose={() => setCreating(false)} onCreated={created} />
-    <ReviewDrawer row={selected} client={client} i18n={i18n} mayDecide={mayDecide} onClose={() => setSelected(undefined)} onDecided={decided} />
+    <CreateReviewDialog open={creating} client={client} i18n={i18n} onClose={() => setCreating(false)} onCreated={created} onCloseAutoFocus={createReviewFocus.restore} />
+    {selected ? <ReviewDrawer key={selected.item.reviewItemId} row={selected} client={client} i18n={i18n} mayDecide={mayDecide} onClose={() => setSelected(undefined)} onDecided={decided} /> : null}
   </main>;
 }
 
-function CreateReviewDialog({ open, client, i18n, onClose, onCreated }: { open: boolean; client: AccessPolicyClient; i18n: Translator; onClose(): void; onCreated(): Promise<void> }) {
+function CreateReviewDialog({ open, client, i18n, onClose, onCreated, onCloseAutoFocus }: { open: boolean; client: AccessPolicyClient; i18n: Translator; onClose(): void; onCreated(): Promise<void>; onCloseAutoFocus(event: Event): void }) {
   const now = Date.now();
   const [periodStart, setPeriodStart] = useState(localDateTime(now - 30 * 86_400_000));
   const [periodEnd, setPeriodEnd] = useState(localDateTime(now));
@@ -158,31 +162,196 @@ function CreateReviewDialog({ open, client, i18n, onClose, onCreated }: { open: 
     setBusy(true); setError(undefined);
     try { await client.create({ periodStart: start, periodEnd: end, dueAt: due }); await onCreated(); } catch (cause) { setError(accessFailure(asFailure(cause), i18n)); } finally { setBusy(false); }
   };
-  return <Dialog open={open} onOpenChange={(value) => { if (!value) onClose(); }}>{open ? <DialogContent title={i18n.text("accessStartReview")} description={i18n.text("accessStartReviewHelp")} closeLabel={i18n.text("close")}><form className="pi-form" onSubmit={submit}><Field label={i18n.text("accessPeriodStart")} htmlFor="access-period-start"><Input id="access-period-start" type="datetime-local" required value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} /></Field><Field label={i18n.text("accessPeriodEnd")} htmlFor="access-period-end"><Input id="access-period-end" type="datetime-local" required value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} /></Field><Field label={i18n.text("accessDue")} htmlFor="access-due"><Input id="access-due" type="datetime-local" required value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></Field>{error ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{error}</div> : null}<div className="pi-dialog-actions"><Button type="button" onClick={onClose}>{i18n.text("cancel")}</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? i18n.text("accessCreating") : i18n.text("accessCreate")}</Button></div></form></DialogContent> : null}</Dialog>;
+  return <Dialog open={open} onOpenChange={(value) => { if (!value) onClose(); }}>{open ? <DialogContent editor="create" title={i18n.text("accessStartReview")} description={i18n.text("accessStartReviewHelp")} closeLabel={i18n.text("close")} onCloseAutoFocus={onCloseAutoFocus}><form className="pi-form pi-dialog-editor-form" onSubmit={submit}><div className="pi-dialog-scroll" data-product-list-editor-scroll><Field label={i18n.text("accessPeriodStart")} htmlFor="access-period-start"><Input id="access-period-start" type="datetime-local" required value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} /></Field><Field label={i18n.text("accessPeriodEnd")} htmlFor="access-period-end"><Input id="access-period-end" type="datetime-local" required value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} /></Field><Field label={i18n.text("accessDue")} htmlFor="access-due"><Input id="access-due" type="datetime-local" required value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></Field>{error ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{error}</div> : null}</div><div className="pi-dialog-actions" data-product-list-editor-actions><Button data-product-list-editor-cancel type="button" onClick={onClose}>{i18n.text("cancel")}</Button><Button data-product-list-editor-submit type="submit" variant="primary" disabled={busy}>{busy ? i18n.text("accessCreating") : i18n.text("accessCreate")}</Button></div></form></DialogContent> : null}</Dialog>;
 }
 
-function ReviewDrawer({ row, client, i18n, mayDecide, onClose, onDecided }: { row?: ReviewRow; client: AccessPolicyClient; i18n: Translator; mayDecide: boolean; onClose(): void; onDecided(replayed: boolean): Promise<void> }) {
+function ReviewDrawer({ row, client, i18n, mayDecide, onClose, onDecided }: {
+  row: ReviewRow; client: AccessPolicyClient; i18n: Translator; mayDecide: boolean;
+  onClose(): void; onDecided(replayed: boolean): Promise<void>;
+}) {
   const [decision, setDecision] = useState<AccessReviewDecision>("keep");
   const [reason, setReason] = useState("");
   const [replacementRoleId, setReplacementRoleId] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
-  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState<{ input: DecideAccessReviewInput; key: string }>();
+  const [challenge, setChallenge] = useState<AccessReviewChallenge>();
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  useEffect(() => { setDecision("keep"); setReason(""); setReplacementRoleId(""); setExpiresAt(""); setConfirming(false); setError(undefined); }, [row?.item.reviewItemId]);
-  if (!row) return <Dialog open={false}><></></Dialog>;
-  const invalid = !validReason(reason) || decision === "reduce_scope" && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(replacementRoleId.trim()) || decision === "set_expiry" && (!expiresAt || new Date(expiresAt).getTime() <= Date.now());
-  const execute = async () => {
-    if (invalid) return;
-    setBusy(true); setError(undefined);
-    try {
-      const result = await client.decide(row.item.reviewItemId, { decision, reason, expectedVersion: row.item.version, ...(decision === "reduce_scope" ? { replacementRoleId } : {}), ...(decision === "set_expiry" ? { expiresAt: new Date(expiresAt).getTime() } : {}) });
-      setConfirming(false); await onDecided(result.replayed);
-    } catch (cause) { setConfirming(false); setError(accessFailure(asFailure(cause), i18n)); } finally { setBusy(false); }
+  const [confirmationError, setConfirmationError] = useState<string>();
+  const previousKeep = useRef<{ reason: string; version: number; key: string }>(undefined);
+  const submitting = useRef(false);
+  const verificationInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (challenge) verificationInput.current?.focus();
+  }, [challenge]);
+
+  const invalid = !validReason(reason) ||
+    (decision === "reduce_scope" && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(replacementRoleId.trim())) ||
+    (decision === "set_expiry" && (!expiresAt || new Date(expiresAt).getTime() <= Date.now()));
+
+  const closeConfirmation = () => {
+    setPending(undefined);
+    setChallenge(undefined);
+    setCode("");
+    setConfirmationError(undefined);
   };
-  const submit = (event: FormEvent) => { event.preventDefault(); if (invalid) return; if (decision === "keep") void execute(); else setConfirming(true); };
+
+  const withSubmission = async (action: () => Promise<void>) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (invalid || submitting.current) return;
+    const input: DecideAccessReviewInput = {
+      decision,
+      reason: reason.trim(),
+      expectedVersion: row.item.version,
+      ...(decision === "reduce_scope" ? { replacementRoleId: replacementRoleId.trim() } : {}),
+      ...(decision === "set_expiry" ? { expiresAt: new Date(expiresAt).getTime() } : {}),
+    };
+    setError(undefined);
+    if (decision !== "keep") {
+      setPending({ input, key: newAccessReviewDecisionKey() });
+      return;
+    }
+    if (previousKeep.current?.reason !== input.reason || previousKeep.current.version !== input.expectedVersion) {
+      previousKeep.current = { reason: input.reason, version: input.expectedVersion, key: newAccessReviewDecisionKey() };
+    }
+    const key = previousKeep.current.key;
+    await withSubmission(async () => {
+      try {
+        const result = await client.decide(row.item.reviewItemId, input, { idempotencyKey: key });
+        await onDecided(result.replayed);
+      } catch (cause) {
+        setError(accessFailure(asFailure(cause), i18n));
+      }
+    });
+  };
+
+  const confirm = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!pending || submitting.current) return;
+    if (challenge && !/^[0-9]{6}$/.test(code)) return;
+    const snapshot = pending;
+    setConfirmationError(undefined);
+    if (challenge && challenge.expiresAt <= Date.now()) {
+      setChallenge(undefined);
+      setCode("");
+      setConfirmationError(i18n.text("accessAssuranceExpired"));
+      return;
+    }
+    await withSubmission(async () => {
+      if (!challenge) {
+        try {
+          setChallenge(await client.beginDecision(row.item.reviewItemId, snapshot.input, snapshot.key));
+        } catch (cause) {
+          setConfirmationError(accessFailure(asFailure(cause), i18n));
+        }
+        return;
+      }
+      const verification = { state: challenge.state, code };
+      setCode("");
+      try {
+        const result = await client.decide(row.item.reviewItemId, snapshot.input, { idempotencyKey: snapshot.key, verification });
+        closeConfirmation();
+        await onDecided(result.replayed);
+      } catch (cause) {
+        const failure = asFailure(cause);
+        if (failure.status === 409 || failure.status === 412) {
+          closeConfirmation();
+          setError(accessFailure(failure, i18n));
+          return;
+        }
+        if (failure.code !== "access_review_assurance_required") setChallenge(undefined);
+        setConfirmationError(accessFailure(failure, i18n));
+      }
+    });
+  };
+
+  const confirmedDecision = pending?.input.decision;
   const abnormal = row.item.permissionStates.filter((permission) => permission.state !== "active" || !permission.enabled);
-  return <Dialog open onOpenChange={(value) => { if (!value) onClose(); }}><DialogContent kind="drawer" title={i18n.text("accessReviewItem")} description={`${row.item.userId} · ${row.item.roleKey}`} closeLabel={i18n.text("close")}><div className="pi-access-facts"><Fact label={i18n.text("accessRisk")} value={i18n.text(riskKey(row.item.riskLevel))} /><Fact label={i18n.text("accessPriority")} value={i18n.text(priorityKey(row.item.priority))} /><Fact label={i18n.text("accessLastUsed")} value={formatDate(row.item.lastUsedAt, i18n)} /><Fact label={i18n.text("accessDue")} value={formatDate(row.review.dueAt, i18n)} /></div><section className="pi-access-evidence"><h3>{i18n.text("accessEvidence")}</h3>{row.item.priorityReasons.length ? <ul>{row.item.priorityReasons.map((value) => <li key={value}>{value}</li>)}</ul> : <p>{i18n.text("accessNoPriorityReasons")}</p>}<div className="pi-access-permissions"><span>{i18n.text("accessPermissionSummary", { total: row.item.permissionStates.length, abnormal: abnormal.length })}</span>{abnormal.slice(0, 12).map((permission) => <code key={permission.permissionKey}>{permission.permissionKey} · {permission.state}</code>)}</div></section>{row.item.status === "pending" && mayDecide ? <form className="pi-form" onSubmit={submit}><Field label={i18n.text("accessDecision")} htmlFor="access-decision"><Select id="access-decision" value={decision} onChange={(event) => setDecision(event.target.value as AccessReviewDecision)}><SelectOption value="keep">{i18n.text("accessKeep")}</SelectOption><SelectOption value="revoke">{i18n.text("accessRevoke")}</SelectOption><SelectOption value="reduce_scope">{i18n.text("accessReduceScope")}</SelectOption><SelectOption value="set_expiry">{i18n.text("accessSetExpiry")}</SelectOption></Select></Field>{decision === "reduce_scope" ? <Field label={i18n.text("accessReplacementRole")} htmlFor="access-replacement-role"><Input id="access-replacement-role" maxLength={128} value={replacementRoleId} onChange={(event) => setReplacementRoleId(event.target.value)} /></Field> : null}{decision === "set_expiry" ? <Field label={i18n.text("accessExpiry")} htmlFor="access-expiry"><Input id="access-expiry" type="datetime-local" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} /></Field> : null}<Field label={i18n.text("businessReason")} help={i18n.text("accessReasonHelp")} htmlFor="access-reason"><Textarea id="access-reason" maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>{error ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{error}</div> : null}<div className="pi-dialog-actions"><Button type="button" onClick={onClose}>{i18n.text("cancel")}</Button><Button type="submit" variant={decision === "keep" ? "primary" : "danger"} disabled={invalid || busy}>{busy ? i18n.text("accessSubmitting") : i18n.text("accessSubmitDecision")}</Button></div></form> : <div className="pi-access-readonly"><ShieldCheck aria-hidden="true" size={17} />{i18n.text(row.item.status === "completed" ? "accessAlreadyDecided" : "accessDecisionForbidden")}</div>}<AlertDialog open={confirming} onOpenChange={setConfirming}>{confirming ? <AlertDialogContent title={i18n.text("accessConfirmDecision")} description={i18n.text(decision === "revoke" ? "accessConfirmRevoke" : decision === "reduce_scope" ? "accessConfirmReduce" : "accessConfirmExpiry")}><div className="pi-access-confirm"><strong>{row.item.userId}</strong><span>{row.item.roleKey}</span><p>{reason.trim()}</p></div><div className="pi-dialog-actions"><AlertDialogCancel asChild><Button>{i18n.text("cancel")}</Button></AlertDialogCancel><AlertDialogAction asChild><Button variant="danger" disabled={busy} onClick={() => void execute()}>{i18n.text("confirm")}</Button></AlertDialogAction></div></AlertDialogContent> : null}</AlertDialog></DialogContent></Dialog>;
+  return (
+    <Dialog open onOpenChange={(value) => { if (!value && !submitting.current && !pending) onClose(); }}>
+      <DialogContent kind="drawer" title={i18n.text("accessReviewItem")} description={`${row.item.userId} · ${row.item.roleKey}`} closeLabel={i18n.text("close")}>
+        <div className="pi-access-facts">
+          <Fact label={i18n.text("accessRisk")} value={i18n.text(riskKey(row.item.riskLevel))} />
+          <Fact label={i18n.text("accessPriority")} value={i18n.text(priorityKey(row.item.priority))} />
+          <Fact label={i18n.text("accessLastUsed")} value={formatDate(row.item.lastUsedAt, i18n)} />
+          <Fact label={i18n.text("accessDue")} value={formatDate(row.review.dueAt, i18n)} />
+        </div>
+        <section className="pi-access-evidence">
+          <h3>{i18n.text("accessEvidence")}</h3>
+          {row.item.priorityReasons.length ? <ul>{row.item.priorityReasons.map((value) => <li key={value}>{value}</li>)}</ul> : <p>{i18n.text("accessNoPriorityReasons")}</p>}
+          <div className="pi-access-permissions">
+            <span>{i18n.text("accessPermissionSummary", { total: row.item.permissionStates.length, abnormal: abnormal.length })}</span>
+            {abnormal.slice(0, 12).map((permission) => <code key={permission.permissionKey}>{permission.permissionKey} · {permission.state}</code>)}
+          </div>
+        </section>
+        {row.item.status === "pending" && mayDecide ? (
+          <form className="pi-form" onSubmit={save}>
+            <Field label={i18n.text("accessDecision")} htmlFor="access-decision">
+              <Select id="access-decision" value={decision} onChange={(event) => setDecision(event.target.value as AccessReviewDecision)}>
+                <SelectOption value="keep">{i18n.text("accessKeep")}</SelectOption>
+                <SelectOption value="revoke">{i18n.text("accessRevoke")}</SelectOption>
+                <SelectOption value="reduce_scope">{i18n.text("accessReduceScope")}</SelectOption>
+                <SelectOption value="set_expiry">{i18n.text("accessSetExpiry")}</SelectOption>
+              </Select>
+            </Field>
+            {decision === "reduce_scope" ? <Field label={i18n.text("accessReplacementRole")} htmlFor="access-replacement-role"><Input id="access-replacement-role" maxLength={128} value={replacementRoleId} onChange={(event) => setReplacementRoleId(event.target.value)} /></Field> : null}
+            {decision === "set_expiry" ? <Field label={i18n.text("accessExpiry")} htmlFor="access-expiry"><Input id="access-expiry" type="datetime-local" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} /></Field> : null}
+            <Field label={i18n.text("businessReason")} help={i18n.text("accessReasonHelp")} htmlFor="access-reason"><Textarea id="access-reason" maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
+            {error ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{error}</div> : null}
+            <div className="pi-dialog-actions">
+              <Button type="button" onClick={onClose} disabled={busy}>{i18n.text("cancel")}</Button>
+              <Button type="submit" variant={decision === "keep" ? "primary" : "danger"} disabled={invalid || busy}>
+                {i18n.text(busy ? "accessSubmitting" : "accessSubmitDecision")}
+              </Button>
+            </div>
+          </form>
+        ) : <div className="pi-access-readonly"><ShieldCheck aria-hidden="true" size={17} />{i18n.text(row.item.status === "completed" ? "accessAlreadyDecided" : "accessDecisionForbidden")}</div>}
+        <AlertDialog open={pending !== undefined} onOpenChange={(value) => { if (!value && !submitting.current) closeConfirmation(); }}>
+          {pending ? (
+            <AlertDialogContent title={i18n.text("accessConfirmDecision")}
+              description={i18n.text(confirmedDecision === "revoke" ? "accessConfirmRevoke" : confirmedDecision === "reduce_scope" ? "accessConfirmReduce" : "accessConfirmExpiry")}>
+              <form className="pi-form" onSubmit={confirm}>
+                <div className="pi-access-confirm"><strong>{row.item.userId}</strong><span>{row.item.roleKey}</span><p>{pending.input.reason}</p></div>
+                {challenge ? (
+                  <Field label={i18n.text("accessAssuranceCode")} htmlFor="access-assurance-code"
+                    help={challenge.maskedDestination ? i18n.text("accessAssuranceDestination", { destination: challenge.maskedDestination }) : i18n.text("accessAssuranceHint")}>
+                    <Input ref={verificationInput} id="access-assurance-code" inputMode="numeric" autoComplete="one-time-code"
+                      maxLength={6} value={code} disabled={busy} onChange={(event) => setCode(event.target.value)} />
+                  </Field>
+                ) : null}
+                {confirmationError ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{confirmationError}</div> : null}
+                <div className="pi-dialog-actions">
+                  <AlertDialogCancel asChild><Button type="button" disabled={busy}>{i18n.text("cancel")}</Button></AlertDialogCancel>
+                  {challenge ? (
+                    <Button type="button" variant="ghost" disabled={busy} onClick={() => {
+                      setChallenge(undefined); setCode(""); setConfirmationError(undefined);
+                    }}>{i18n.text("accessAssuranceRestart")}</Button>
+                  ) : null}
+                  <Button type="submit" variant="danger" disabled={busy || (challenge !== undefined && !/^[0-9]{6}$/.test(code))}>
+                    {i18n.text(busy ? "accessSubmitting" : challenge ? "accessAssuranceApply" : "accessAssuranceStart")}
+                  </Button>
+                </div>
+              </form>
+            </AlertDialogContent>
+          ) : null}
+        </AlertDialog>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function AccessState({ kind = "empty", title, body, action }: { kind?: "empty" | "error"; title: string; body?: string; action?: React.ReactNode }) { return <div className={`pi-state pi-state--${kind}`} role={kind === "error" ? "alert" : "status"}>{kind === "error" ? <ShieldAlert aria-hidden="true" size={26} /> : <ShieldCheck aria-hidden="true" size={26} />}<strong>{title}</strong>{body ? <p>{body}</p> : null}{action}</div>; }
@@ -195,4 +364,16 @@ function riskTone(value: AccessReviewItem["riskLevel"]): "neutral" | "warning" |
 function priorityTone(value: AccessReviewItem["priority"]): "neutral" | "warning" | "danger" { return value === "critical" ? "danger" : value === "high" ? "warning" : "neutral"; }
 function riskKey(value: AccessReviewItem["riskLevel"]): "riskNormal" | "riskElevated" | "riskPrivileged" { return ({ normal: "riskNormal", elevated: "riskElevated", privileged: "riskPrivileged" } as const)[value]; }
 function priorityKey(value: AccessReviewItem["priority"]): "accessPriorityLow" | "accessPriorityMedium" | "accessPriorityHigh" | "accessPriorityCritical" { return ({ low: "accessPriorityLow", medium: "accessPriorityMedium", high: "accessPriorityHigh", critical: "accessPriorityCritical" } as const)[value]; }
-function accessFailure(error: ApiFailure | undefined, i18n: Translator): string { if (!error) return i18n.text("accessGenericError"); if (error.status === 401) return i18n.text("memberSessionExpired"); if (error.status === 403) return i18n.text("accessForbidden"); if (error.status === 409 || error.status === 412) return i18n.text("accessConflict"); if (error.status === 413) return i18n.text("accessTooLarge"); return i18n.text("accessGenericError"); }
+function accessFailure(error: ApiFailure | undefined, i18n: Translator): string {
+  if (!error) return i18n.text("accessGenericError");
+  switch (error.code) {
+    case "access_review_assurance_required": return i18n.text("accessAssuranceRejected");
+    case "access_review_assurance_factor_required": return i18n.text("accessAssuranceFactorRequired");
+    case "access_review_assurance_unavailable": return i18n.text("accessAssuranceUnavailable");
+  }
+  if (error.status === 401) return i18n.text("memberSessionExpired");
+  if (error.status === 403) return i18n.text("accessForbidden");
+  if (error.status === 409 || error.status === 412) return i18n.text("accessConflict");
+  if (error.status === 413) return i18n.text("accessTooLarge");
+  return i18n.text("accessGenericError");
+}
