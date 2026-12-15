@@ -30458,13 +30458,21 @@ function vI({ items: e, i18n: i, mayRead: s, mayCreate: o, mayVerify: c, onCreat
   ] }) : /* @__PURE__ */ a.jsx(Br, { title: i.text("ssoDomainsForbidden"), tone: "error" });
 }
 function bI({ value: e, i18n: i, mayRead: s, mayWrite: o, enabledProviders: c, onEdit: d }) {
-  return !s || !e ? /* @__PURE__ */ a.jsx(Br, { title: i.text("ssoPolicyForbidden"), tone: "error" }) : /* @__PURE__ */ a.jsxs(a.Fragment, { children: [
+  const [f, g] = m.useState(!1);
+  if (!s || !e) return /* @__PURE__ */ a.jsx(Br, { title: i.text("ssoPolicyForbidden"), tone: "error" });
+  const h = typeof window < "u" ? `${window.location.origin}/api/identity-scim/v2` : "/api/identity-scim/v2", y = () => {
+    var b;
+    (b = navigator.clipboard) == null || b.writeText(h).then(() => {
+      g(!0), window.setTimeout(() => g(!1), 1800);
+    });
+  };
+  return /* @__PURE__ */ a.jsxs(a.Fragment, { children: [
     /* @__PURE__ */ a.jsxs("div", { className: "pi-sso-section-heading", children: [
       /* @__PURE__ */ a.jsxs("span", { className: "praxis-title", children: [
         /* @__PURE__ */ a.jsx("h2", { children: i.text("ssoTabPolicy") }),
         /* @__PURE__ */ a.jsx("praxis-tip", { label: i.text("ssoTabPolicy"), text: i.text("ssoPolicyHelp") })
       ] }),
-      /* @__PURE__ */ a.jsx(K, { variant: "primary", disabled: !o, onClick: (f) => d(f.currentTarget), children: i.text("ssoEditPolicy") })
+      /* @__PURE__ */ a.jsx(K, { variant: "primary", disabled: !o, onClick: (b) => d(b.currentTarget), children: i.text("ssoEditPolicy") })
     ] }),
     /* @__PURE__ */ a.jsxs("div", { className: "pi-policy-summary", children: [
       /* @__PURE__ */ a.jsxs("article", { children: [
@@ -30495,6 +30503,14 @@ function bI({ value: e, i18n: i, mayRead: s, mayWrite: o, enabledProviders: c, o
           /* @__PURE__ */ a.jsx("small", { children: i.text("ssoRevision", { revision: e.revision }) })
         ] })
       ] })
+    ] }),
+    /* @__PURE__ */ a.jsxs("section", { style: { marginTop: "16px", padding: "14px 16px", border: "1px solid #e2e8f0", borderRadius: "10px", background: "#f8fafc", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }, children: [
+      /* @__PURE__ */ a.jsxs("div", { style: { display: "grid", gap: "4px" }, children: [
+        /* @__PURE__ */ a.jsx("strong", { style: { fontSize: "13.5px" }, children: "SCIM 2.0 企业通讯录自动同步" }),
+        /* @__PURE__ */ a.jsx("small", { style: { color: "#64748b", fontSize: "12px" }, children: "在 Okta / Microsoft Entra ID / 飞书企业版中填入下方 SCIM Base URL，即可自动同步组织架构、成员入职与离职停用。" }),
+        /* @__PURE__ */ a.jsx("code", { style: { fontSize: "12.5px", color: "#0f172a" }, children: h })
+      ] }),
+      /* @__PURE__ */ a.jsx(K, { type: "button", variant: "ghost", onClick: y, children: f ? "已复制地址" : "复制 SCIM 地址" })
     ] })
   ] });
 }
@@ -31718,7 +31734,7 @@ var $_;
   provideChoices: G2,
   moduleKey: "praxis-identity",
   ownerService: "praxis-identity",
-  version: "0.10.34",
+  version: "0.10.35",
   exports: { mountPraxisIdentityModule: a4, mountPraxisIdentityOrganizationsModule: s4, mountPraxisIdentityMembersModule: o4, mountPraxisIdentityRolesModule: l4, mountPraxisIdentityServiceAccountsModule: c4, mountPraxisIdentitySSOModule: u4, mountPraxisIdentityAccessPoliciesModule: d4, mountPraxisIdentityTrustedDevicesModule: p4, mountPraxisIdentityResourceDelegationsModule: f4, mountPraxisIdentityAccountSecurityModule: m4 }
 });
 export {
