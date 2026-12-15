@@ -88,6 +88,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
   const [scopeTarget, setScopeTarget] = useState<Member>();
   const [securityTarget, setSecurityTarget] = useState<Member>();
   const [creationMode, setCreationMode] = useState<CreationMode>();
+  const [batchImportOpen, setBatchImportOpen] = useState(false);
   const [provisioning, setProvisioning] = useState<{ member: Member; password: string }>();
   const [statusDialog, setStatusDialog] = useState<{ member: Member; next: MemberStatus; impact?: MemberDisableImpact }>();
   const [resendTarget, setResendTarget] = useState<Member>();
@@ -289,6 +290,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
           <p>{i18n.text("memberAuthorityBody")}</p>
         </PageIntro>
         <div className="pi-heading-actions">
+          <Button disabled={(!mayInvite && !mayCreate) || organizationFailure || organizations.length === 0} onClick={() => setBatchImportOpen(true)}>批量导入</Button>
           <Button disabled={!mayCreate || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("direct")} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create"><Plus aria-hidden="true" size={17} />{i18n.text("createMemberDirectly")}</Button>
           <Button variant="primary" disabled={!mayInvite || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("invite")} title={!mayInvite ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create"><MailPlus aria-hidden="true" size={17} />{i18n.text("inviteMember")}</Button>
         </div>
@@ -389,10 +391,140 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
       <MemberScopeContextDialog member={scopeTarget} client={client} organizations={organizations} i18n={i18n} onClose={() => setScopeTarget(undefined)} onSaved={() => { setScopeTarget(undefined); setNotice(i18n.text("memberScopeContextSaved")); resetFirstPage(); }} />
       <MemberSecurityDialog member={securityTarget} client={client} i18n={i18n} canRevoke={mayRevokeFactor} onClose={() => setSecurityTarget(undefined)} onRevoked={() => setNotice(i18n.text("memberSecurityRevokeSuccess"))} />
       <MemberEditor mode={creationMode} organizations={organizations} i18n={i18n} onClose={() => setCreationMode(undefined)} onSave={saveMember} />
+      <BatchImportMembersDialog
+        open={batchImportOpen}
+        organizations={organizations}
+        client={client}
+        i18n={i18n}
+        canInvite={mayInvite}
+        canCreate={mayCreate}
+        onClose={() => setBatchImportOpen(false)}
+        onDone={(count) => {
+          setBatchImportOpen(false);
+          setNotice(`批量导入完成，成功导入 ${count} 名成员`);
+          resetFirstPage();
+        }}
+      />
       <MemberStatusDialog value={statusDialog} i18n={i18n} onClose={() => setStatusDialog(undefined)} onConfirm={() => void changeStatus()} />
       <ResendDialog member={resendTarget} i18n={i18n} onClose={() => setResendTarget(undefined)} onConfirm={() => void resendInvitation()} />
       <ProvisioningDialog value={provisioning} i18n={i18n} onClose={() => setProvisioning(undefined)} />
     </main>
+  );
+}
+
+function BatchImportMembersDialog({ open, organizations, client, i18n, canInvite, canCreate, onClose, onDone }: {
+  open: boolean;
+  organizations: OrganizationUnit[];
+  client: ReturnType<typeof memberClient>;
+  i18n: Translator;
+  canInvite: boolean;
+  canCreate: boolean;
+  onClose(): void;
+  onDone(count: number): void;
+}) {
+  const [csvText, setCsvText] = useState("");
+  const [orgId, setOrgId] = useState("");
+  const [mode, setMode] = useState<CreationMode>(canInvite ? "invite" : "direct");
+  const [importing, setImporting] = useState(false);
+  const [result, setResult] = useState<{ ok: number; failed: string[] }>();
+
+  useEffect(() => {
+    if (open) {
+      setCsvText("");
+      setOrgId(organizations[0]?.organizationUnitId ?? "");
+      setMode(canInvite ? "invite" : "direct");
+      setResult(undefined);
+    }
+  }, [open, organizations, canInvite]);
+
+  const parsedRows = useMemo(() => {
+    return csvText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.toLowerCase().startsWith("name,") && !line.startsWith("姓名,"))
+      .map((line) => {
+        const [displayName = "", email = "", employeeNumber = ""] = line.split(/[,\t]/).map((s) => s.trim());
+        return { displayName, email, employeeNumber };
+      })
+      .filter((r) => r.displayName || r.email);
+  }, [csvText]);
+
+  const handleFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setCsvText(String(reader.result ?? ""));
+    reader.readAsText(file);
+  };
+
+  const runImport = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!orgId || parsedRows.length === 0) return;
+    setImporting(true);
+    setResult(undefined);
+    let ok = 0;
+    const failed: string[] = [];
+    for (const row of parsedRows) {
+      if (!row.displayName || !row.email.includes("@")) {
+        failed.push(`${row.displayName || row.email || "空行"}: 姓名或邮箱格式无效`);
+        continue;
+      }
+      try {
+        const payload: MemberInput = {
+          name: row.displayName,
+          email: row.email,
+          organizationId: orgId,
+          ...(row.employeeNumber ? { employeeNumber: row.employeeNumber } : {}),
+          workerType: "employee",
+          locale: i18n.locale,
+        };
+        if (mode === "invite") await client.invite(payload);
+        else await client.create(payload);
+        ok += 1;
+      } catch (err) {
+        failed.push(`${row.email}: ${err instanceof ApiFailure ? memberFailureMessage(err, i18n) : "导入失败"}`);
+      }
+    }
+    setImporting(false);
+    setResult({ ok, failed });
+    if (ok > 0 && failed.length === 0) onDone(ok);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !importing) onClose(); }}>
+      <DialogContent title="批量导入成员 (CSV)" description="每行一条：姓名,邮箱,工号（可选）。支持直接上传 CSV 文件或粘贴文本。" closeLabel={i18n.text("close")}>
+        <form className="pi-form" onSubmit={(event) => void runImport(event)}>
+          <div className="pi-form-grid">
+            <Field label="默认归属组织" htmlFor="pi-batch-org">
+              <praxis-choice config={{ inputId: "pi-batch-org", label: "默认归属组织", value: orgId, options: organizationChoices(organizations), onPick: setOrgId }} />
+            </Field>
+            <Field label="导入方式" htmlFor="pi-batch-mode">
+              <Select id="pi-batch-mode" value={mode} onChange={(event) => setMode(event.target.value as CreationMode)}>
+                {canInvite ? <SelectOption value="invite">发送邀请</SelectOption> : null}
+                {canCreate ? <SelectOption value="direct">直接创建账号</SelectOption> : null}
+              </Select>
+            </Field>
+          </div>
+          <Field label="上传 CSV 文件（可选）" htmlFor="pi-batch-file">
+            <Input id="pi-batch-file" type="file" accept=".csv,.txt" onChange={handleFile} />
+          </Field>
+          <Field label={`成员列表（已解析 ${parsedRows.length} 条）`} htmlFor="pi-batch-csv">
+            <Textarea id="pi-batch-csv" rows={6} placeholder={"张三,zhangsan@company.com,EMP001\n李四,lisi@company.com,EMP002"} value={csvText} onChange={(event) => setCsvText(event.target.value)} />
+          </Field>
+          {result ? (
+            <div className={result.failed.length ? "pi-inline-error" : "pi-notice pi-notice--success"} role="status">
+              <span>成功 {result.ok} 条{result.failed.length ? `，失败 ${result.failed.length} 条：${result.failed.slice(0, 3).join("；")}` : ""}</span>
+            </div>
+          ) : null}
+          <div className="pi-dialog-actions">
+            <Button type="button" onClick={onClose} disabled={importing}>{i18n.text("cancel")}</Button>
+            <Button type="submit" variant="primary" disabled={importing || !orgId || parsedRows.length === 0}>
+              {importing ? "导入中..." : `开始导入 (${parsedRows.length})`}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
