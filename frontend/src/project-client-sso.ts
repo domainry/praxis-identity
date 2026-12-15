@@ -12,7 +12,61 @@ export const ssoPermissions = {
   domainsVerify: "identity.enterprise_domains.verify",
 } as const;
 
-export type SSOProviderType = "oidc" | "saml";
+export type SSOProviderType = "oidc" | "saml" | "ldap";
+
+export interface EnterpriseProviderPreset {
+  key: string;
+  label: string;
+  type: SSOProviderType;
+  issuer: string;
+  authorizationURL: string;
+  tokenURL: string;
+  userInfoURL: string;
+  scope: string;
+}
+
+export const enterpriseSSOPresets: readonly EnterpriseProviderPreset[] = [
+  {
+    key: "feishu",
+    label: "飞书 / Feishu",
+    type: "oidc",
+    issuer: "https://passport.feishu.cn",
+    authorizationURL: "https://accounts.feishu.cn/open-apis/authen/v1/authorize",
+    tokenURL: "https://open.feishu.cn/open-apis/authen/v2/oauth/token",
+    userInfoURL: "https://open.feishu.cn/open-apis/authen/v1/user_info",
+    scope: "openid profile email",
+  },
+  {
+    key: "dingtalk",
+    label: "钉钉 / DingTalk",
+    type: "oidc",
+    issuer: "https://login.dingtalk.com",
+    authorizationURL: "https://login.dingtalk.com/oauth2/auth",
+    tokenURL: "https://api.dingtalk.com/v1.0/oauth2/userAccessToken",
+    userInfoURL: "https://api.dingtalk.com/v1.0/contact/users/me",
+    scope: "openid corpid",
+  },
+  {
+    key: "wecom",
+    label: "企业微信 / WeCom",
+    type: "oidc",
+    issuer: "https://login.work.weixin.qq.com",
+    authorizationURL: "https://login.work.weixin.qq.com/wwlogin/sso/login",
+    tokenURL: "https://qyapi.weixin.qq.com/cgi-bin/gettoken",
+    userInfoURL: "https://qyapi.weixin.qq.com/cgi-bin/auth/getuserinfo",
+    scope: "openid profile",
+  },
+  {
+    key: "ldap",
+    label: "企业目录 / LDAP",
+    type: "ldap",
+    issuer: "ldaps://ldap.corp.example:636",
+    authorizationURL: "ldaps://ldap.corp.example:636",
+    tokenURL: "",
+    userInfoURL: "",
+    scope: "uid cn mail memberOf",
+  },
+];
 
 export interface SSORoleMapping {
   claim: string;
