@@ -282,6 +282,29 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
     }
   };
 
+  const exportMembersCSV = () => {
+    const headers = ["Name", "Email", "Organization", "Worker Type", "Status", "Updated"];
+    const rows = page.items.map((m) => [
+      m.name,
+      m.email,
+      (m.organizationId ? organizationNames.get(m.organizationId) : "") || "",
+      m.workerType ?? "",
+      m.status,
+      m.updatedAtMillis ? new Date(m.updatedAtMillis).toISOString() : "",
+    ]);
+    const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
+    const csv = "\uFEFF" + [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "praxis-members.csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <main className="pi-page" lang={i18n.locale} data-product-list-page>
       <header className="pi-page-header">
@@ -290,6 +313,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
           <p>{i18n.text("memberAuthorityBody")}</p>
         </PageIntro>
         <div className="pi-heading-actions">
+          <Button type="button" disabled={page.items.length === 0} onClick={exportMembersCSV}>导出 CSV</Button>
           <Button disabled={(!mayInvite && !mayCreate) || organizationFailure || organizations.length === 0} onClick={() => setBatchImportOpen(true)}>批量导入</Button>
           <Button disabled={!mayCreate || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("direct")} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create"><Plus aria-hidden="true" size={17} />{i18n.text("createMemberDirectly")}</Button>
           <Button variant="primary" disabled={!mayInvite || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("invite")} title={!mayInvite ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create"><MailPlus aria-hidden="true" size={17} />{i18n.text("inviteMember")}</Button>
