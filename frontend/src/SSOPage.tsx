@@ -3,7 +3,7 @@ import { PageIntro } from "./components/PageIntro";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { AlertTriangle, CheckCircle2, Fingerprint, Globe2, KeyRound, Plus, RefreshCw, Search, X, ShieldCheck } from "lucide-react";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, Badge, Button, Checkbox, Dialog, DialogContent, Field, Input, RowActions, Select, SelectOption, Textarea, useDialogReturnFocus, type RowAction } from "./components/ui";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, Badge, Button, Checkbox, DEFAULT_PAGE_SIZE, Dialog, DialogContent, Field, Input, PaginationBar, RowActions, Select, SelectOption, Textarea, useDialogReturnFocus, type PageSizeOption, type RowAction } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 import { ApiFailure, enterpriseSSOPresets, roleClient, rolePermissions, ssoClient, ssoPermissions, type RoleSummary, type SSOEnterpriseDomain, type SSOLoginPolicy, type SSOProvider, type SSOProviderCheck, type SSOProviderInput, type SSORoleMapping } from "./project-client";
@@ -197,19 +197,24 @@ function ProvidersPanel({ items, i18n, mayRead, maySetup, onAdd, onEdit, onSelec
     },
   ], [i18n, maySetup, onEdit, onSelect]);
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
   const filtered = useMemo(() => {
     const term = query.trim().toLocaleLowerCase(i18n.locale);
     return items.filter((item) => [item.label, item.key, item.type, item.issuer]
       .some((value) => value?.toLocaleLowerCase(i18n.locale).includes(term)))
       .sort((left, right) => Number(right.enabled) - Number(left.enabled));
   }, [i18n.locale, items, query]);
-  const table = useReactTable({ data: filtered, columns, getCoreRowModel: getCoreRowModel() });
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageItems = useMemo(() => filtered.slice((safePage - 1) * pageSize, safePage * pageSize), [filtered, safePage, pageSize]);
+  const table = useReactTable({ data: pageItems, columns, getCoreRowModel: getCoreRowModel() });
   if (!mayRead) return <StatePanel title={i18n.text("ssoProvidersForbidden")} tone="error" />;
   return <><div className="pi-sso-section-heading"><div className="pi-search">
       <Search size={16} aria-hidden="true" />
-      <Input unstyled value={query} aria-label={i18n.text("providerSearch")} placeholder={i18n.text("providerSearch")} onChange={(event) => setQuery(event.target.value)} />
-      {query && <Button unstyled type="button" aria-label={i18n.text("clearSearch")} onClick={() => setQuery("")}><X size={15} /></Button>}
-    </div><Button variant="primary" disabled={!maySetup} onClick={(event) => onAdd(event.currentTarget)}><Plus size={17} />{i18n.text("ssoAddProvider")}</Button></div>{items.length === 0 ? <StatePanel title={i18n.text("ssoProvidersEmptyTitle")} body={i18n.text("ssoProvidersEmptyBody")} /> : filtered.length === 0 ? <StatePanel title={i18n.text("providerNoMatch")} action={<Button onClick={() => setQuery("")}>{i18n.text("clearSearch")}</Button>} /> : <div className="pi-table-region"><table className="pi-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.key} tabIndex={0} onClick={() => onSelect(row.original)} onKeyDown={(event) => { if (event.key === "Enter") onSelect(row.original); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{filtered.map((item) => <Button variant="ghost" className="pi-mobile-card" key={item.key} onClick={() => onSelect(item)}><span><strong>{item.label}</strong><Badge tone={item.enabled ? "success" : "warning"}>{i18n.text(item.enabled ? "ssoEnabled" : "ssoNeedsAttention")}</Badge></span><small>{item.type.toUpperCase()} · {item.key}</small><small>{item.issuer}</small></Button>)}</div></div>}</>;
+      <Input unstyled value={query} aria-label={i18n.text("providerSearch")} placeholder={i18n.text("providerSearch")} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
+      {query && <Button unstyled type="button" aria-label={i18n.text("clearSearch")} onClick={() => { setQuery(""); setPage(1); }}><X size={15} /></Button>}
+    </div><Button variant="primary" disabled={!maySetup} onClick={(event) => onAdd(event.currentTarget)}><Plus size={17} />{i18n.text("ssoAddProvider")}</Button></div>{items.length === 0 ? <StatePanel title={i18n.text("ssoProvidersEmptyTitle")} body={i18n.text("ssoProvidersEmptyBody")} /> : filtered.length === 0 ? <StatePanel title={i18n.text("providerNoMatch")} action={<Button onClick={() => { setQuery(""); setPage(1); }}>{i18n.text("clearSearch")}</Button>} /> : <><div className="pi-table-region"><table className="pi-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.key} tabIndex={0} onClick={() => onSelect(row.original)} onKeyDown={(event) => { if (event.key === "Enter") onSelect(row.original); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{pageItems.map((item) => <Button variant="ghost" className="pi-mobile-card" key={item.key} onClick={() => onSelect(item)}><span><strong>{item.label}</strong><Badge tone={item.enabled ? "success" : "warning"}>{i18n.text(item.enabled ? "ssoEnabled" : "ssoNeedsAttention")}</Badge></span><small>{item.type.toUpperCase()} · {item.key}</small><small>{item.issuer}</small></Button>)}</div></div><PaginationBar page={safePage} pageSize={pageSize} itemCount={pageItems.length} total={filtered.length} hasPrevious={safePage > 1} hasNext={safePage < totalPages} i18n={i18n} onPrevious={() => setPage((p) => Math.max(1, p - 1))} onNext={() => setPage((p) => Math.min(totalPages, p + 1))} onPageSizeChange={(next) => { setPageSize(next); setPage(1); }} /></>}</>;
 }
 
 function DomainsPanel({ items, i18n, mayRead, mayCreate, mayVerify, onCreate, onVerify, createButtonRef }: { items: SSOEnterpriseDomain[]; i18n: Translator; mayRead: boolean; mayCreate: boolean; mayVerify: boolean; onCreate(): void; onVerify(value: SSOEnterpriseDomain): void; createButtonRef: React.Ref<HTMLButtonElement> }) {

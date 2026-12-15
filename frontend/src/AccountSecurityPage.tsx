@@ -1,7 +1,7 @@
 import { PageIntro } from "./components/PageIntro";
 import { AlertTriangle, CheckCircle2, Copy, Fingerprint, KeyRound, Lock, Plus, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import React, { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, Badge, Button, Dialog, DialogContent, Field, Input } from "./components/ui";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, Badge, Button, DEFAULT_PAGE_SIZE, Dialog, DialogContent, Field, Input, PaginationBar, type PageSizeOption } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 import {
@@ -291,9 +291,19 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
     }
   }
 
+  const [passkeyPage, setPasskeyPage] = useState(1);
+  const [passkeyPageSize, setPasskeyPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
+  const [bgPage, setBgPage] = useState(1);
+  const [bgPageSize, setBgPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
   const activePasskeyCount = passkeys.filter((item) => item.status === "active").length;
   const anyLoading = loadState === "loading" || passkeyState === "loading" || breakGlassState === "loading";
-  const recentBreakGlassEvents = breakGlassAudit ? [...breakGlassAudit.events].slice(-10).reverse() : [];
+  const passkeyTotalPages = Math.max(1, Math.ceil(passkeys.length / passkeyPageSize));
+  const safePasskeyPage = Math.min(passkeyPage, passkeyTotalPages);
+  const pagePasskeys = useMemo(() => passkeys.slice((safePasskeyPage - 1) * passkeyPageSize, safePasskeyPage * passkeyPageSize), [passkeys, safePasskeyPage, passkeyPageSize]);
+  const recentBreakGlassEvents = useMemo(() => (breakGlassAudit ? [...breakGlassAudit.events].reverse() : []), [breakGlassAudit]);
+  const bgTotalPages = Math.max(1, Math.ceil(recentBreakGlassEvents.length / bgPageSize));
+  const safeBgPage = Math.min(bgPage, bgTotalPages);
+  const pageBreakGlassEvents = useMemo(() => recentBreakGlassEvents.slice((safeBgPage - 1) * bgPageSize, safeBgPage * bgPageSize), [recentBreakGlassEvents, safeBgPage, bgPageSize]);
 
   return (
     <main className="pi-page pi-account-security-page" lang={i18n.locale}>
@@ -473,7 +483,7 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {passkeys.map((item) => (
+                    {pagePasskeys.map((item) => (
                       <tr key={item.credentialId}>
                         <td>
                           <div className="pi-account-security-cell-stack">
@@ -521,7 +531,7 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
                 </table>
               </div>
               <div className="pi-mobile-list">
-                {passkeys.map((item) => (
+                {pagePasskeys.map((item) => (
                   <div key={item.credentialId} className="pi-account-security-mobile-row">
                     <div>
                       <strong>{item.label}</strong>
@@ -547,6 +557,18 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
                   </div>
                 ))}
               </div>
+              <PaginationBar
+                page={safePasskeyPage}
+                pageSize={passkeyPageSize}
+                itemCount={pagePasskeys.length}
+                total={passkeys.length}
+                hasPrevious={safePasskeyPage > 1}
+                hasNext={safePasskeyPage < passkeyTotalPages}
+                i18n={i18n}
+                onPrevious={() => setPasskeyPage((p) => Math.max(1, p - 1))}
+                onNext={() => setPasskeyPage((p) => Math.min(passkeyTotalPages, p + 1))}
+                onPageSizeChange={(next) => { setPasskeyPageSize(next); setPasskeyPage(1); }}
+              />
             </>
           ) : null}
         </section>
@@ -646,7 +668,7 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {recentBreakGlassEvents.map((ev) => (
+                      {pageBreakGlassEvents.map((ev) => (
                         <tr key={ev.eventId}>
                           <td data-label={i18n.text("accountSecurityBreakGlassColEvent")}>
                             <div className="pi-account-security-cell-stack">
@@ -668,6 +690,18 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
                       ))}
                     </tbody>
                   </table>
+                  <PaginationBar
+                    page={safeBgPage}
+                    pageSize={bgPageSize}
+                    itemCount={pageBreakGlassEvents.length}
+                    total={recentBreakGlassEvents.length}
+                    hasPrevious={safeBgPage > 1}
+                    hasNext={safeBgPage < bgTotalPages}
+                    i18n={i18n}
+                    onPrevious={() => setBgPage((p) => Math.max(1, p - 1))}
+                    onNext={() => setBgPage((p) => Math.min(bgTotalPages, p + 1))}
+                    onPageSizeChange={(next) => { setBgPageSize(next); setBgPage(1); }}
+                  />
                 </div>
               )}
             </div>

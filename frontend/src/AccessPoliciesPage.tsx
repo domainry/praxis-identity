@@ -24,14 +24,17 @@ import {
   AlertDialogContent,
   Badge,
   Button,
+  DEFAULT_PAGE_SIZE,
   Dialog,
   DialogContent,
   Field,
   Input,
+  PaginationBar,
   RowActions,
   Select,
   Textarea,
   useDialogReturnFocus,
+  type PageSizeOption,
   type RowAction,
 } from "./components/ui";
 import { SelectOption } from "./components/ui/select-option";
@@ -128,7 +131,12 @@ export function AccessPoliciesPage({ host }: { host: PraxisIdentityHost }) {
       },
     },
   ], [i18n, openReview]);
-  const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel() });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageRows = useMemo(() => rows.slice((safePage - 1) * pageSize, safePage * pageSize), [rows, safePage, pageSize]);
+  const table = useReactTable({ data: pageRows, columns, getCoreRowModel: getCoreRowModel() });
   const [issueKey, setIssueKey] = useState<string>();
   const issues = [
     { key: "orphan", label: i18n.text("accessOrphanPermissions"), help: i18n.text("orphanHelp"), entries: report.orphanPermissions },
@@ -204,8 +212,9 @@ export function AccessPoliciesPage({ host }: { host: PraxisIdentityHost }) {
         {state === "denied" ? <AccessState kind="error" title={i18n.text("accessForbidden")} body={i18n.text("accessForbiddenBody")} /> : null}
         {state === "error" ? <AccessState kind="error" title={failure && failure.status >= 500 ? i18n.text("reviewsUnavailable") : accessFailure(failure, i18n)} action={<Button onClick={() => void load()}>{i18n.text("retry")}</Button>} /> : null}
         {state === "ready" && rows.length === 0 ? <AccessState title={i18n.text("accessEmptyTitle")} body={i18n.text("accessEmptyBody")} /> : null}
-        {state === "ready" && rows.length > 0 ? <><table className="pi-table pi-access-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.item.reviewItemId}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{rows.map((row) => <Button className="pi-mobile-card pi-access-mobile-card" key={row.item.reviewItemId} onClick={() => openReview(row)}><span><strong>{row.item.userId}</strong><Badge tone={priorityTone(row.item.priority)}>{i18n.text(priorityKey(row.item.priority))}</Badge></span><small>{row.item.roleKey} · {i18n.text(riskKey(row.item.riskLevel))}</small><small>{i18n.text("accessDue")}: {formatDate(row.review.dueAt, i18n)}</small></Button>)}</div></> : null}
+        {state === "ready" && rows.length > 0 ? <><table className="pi-table pi-access-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.item.reviewItemId}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{pageRows.map((row) => <Button className="pi-mobile-card pi-access-mobile-card" key={row.item.reviewItemId} onClick={() => openReview(row)}><span><strong>{row.item.userId}</strong><Badge tone={priorityTone(row.item.priority)}>{i18n.text(priorityKey(row.item.priority))}</Badge></span><small>{row.item.roleKey} · {i18n.text(riskKey(row.item.riskLevel))}</small><small>{i18n.text("accessDue")}: {formatDate(row.review.dueAt, i18n)}</small></Button>)}</div></> : null}
       </div>
+      {state === "ready" ? <PaginationBar page={safePage} pageSize={pageSize} itemCount={pageRows.length} total={rows.length} hasPrevious={safePage > 1} hasNext={safePage < totalPages} i18n={i18n} onPrevious={() => setPage((p) => Math.max(1, p - 1))} onNext={() => setPage((p) => Math.min(totalPages, p + 1))} onPageSizeChange={(next) => { setPageSize(next); setPage(1); }} /> : null}
     </section> : null}
     <CreateReviewDialog open={creating} client={client} i18n={i18n} onClose={() => setCreating(false)} onCreated={created} onCloseAutoFocus={createReviewFocus.restore} />
     {selected ? <ReviewDrawer host={host} key={selected.item.reviewItemId} row={selected} client={client} i18n={i18n} mayDecide={mayDecide} onClose={() => setSelected(undefined)} onDecided={decided} /> : null}

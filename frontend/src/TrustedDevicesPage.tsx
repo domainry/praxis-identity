@@ -2,7 +2,7 @@ import { PageIntro } from "./components/PageIntro";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { AlertTriangle, CheckCircle2, Laptop, Plus, RefreshCw, ShieldCheck, ShieldX } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, Badge, Button, Dialog, DialogContent, RowActions, type RowAction } from "./components/ui";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, Badge, Button, DEFAULT_PAGE_SIZE, Dialog, DialogContent, PaginationBar, RowActions, type PageSizeOption, type RowAction } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 import { ApiFailure, trustedDeviceClient, trustedDevicePermissions, type TrustedDevice } from "./project-client";
@@ -138,7 +138,12 @@ export function TrustedDevicesPage({ host }: { host: PraxisIdentityHost }) {
       },
     },
   ], [busy, i18n, localDeviceIds, mayRevoke, openDevice]);
-  const table = useReactTable({ data: devices, columns, getCoreRowModel: getCoreRowModel() });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(devices.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageDevices = useMemo(() => devices.slice((safePage - 1) * pageSize, safePage * pageSize), [devices, safePage, pageSize]);
+  const table = useReactTable({ data: pageDevices, columns, getCoreRowModel: getCoreRowModel() });
 
   return <main className="pi-page pi-trusted-page" lang={i18n.locale}>
     <header className="pi-page-header"><PageIntro title={i18n.text("trustedDevicesTitle")} description={i18n.text("trustedDevicesDescription")}
@@ -156,8 +161,9 @@ export function TrustedDevicesPage({ host }: { host: PraxisIdentityHost }) {
         {loadState === "denied" ? <DeviceState tone="error" title={i18n.text("trustedForbidden")} body={i18n.text("trustedForbiddenBody")} /> : null}
         {loadState === "error" ? <DeviceState tone="error" title={trustedFailure(failure, i18n)} action={<Button onClick={() => void load()}>{i18n.text("retry")}</Button>} /> : null}
         {loadState === "ready" && devices.length === 0 ? <DeviceState title={i18n.text("trustedEmptyTitle")} body={i18n.text("trustedEmptyBody")} action={mayRegister ? <Button variant="primary" onClick={() => setRegisterOpen(true)}>{i18n.text("trustedRegisterBrowser")}</Button> : undefined} /> : null}
-        {loadState === "ready" && devices.length > 0 ? <><table className="pi-table pi-device-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.deviceId} tabIndex={0} onClick={() => setSelected((current) => (current?.deviceId === row.original.deviceId ? undefined : row.original))} onKeyDown={(event) => { if (event.key === "Enter") setSelected((current) => (current?.deviceId === row.original.deviceId ? undefined : row.original)); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{devices.map((device) => <Button className="pi-mobile-card pi-device-mobile-card" key={device.deviceId} onClick={() => setSelected(device)}><span><strong>{device.platform}</strong><Badge tone={device.status === "trusted" ? "success" : "danger"}>{i18n.text(device.status === "trusted" ? "trustedStatus" : "revoked")}</Badge></span><small>{compact(device.keyFingerprint)}</small>{localDeviceIds.has(device.deviceId) ? <small>{i18n.text("trustedThisBrowser")}</small> : null}</Button>)}</div></> : null}
+        {loadState === "ready" && devices.length > 0 ? <><table className="pi-table pi-device-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.deviceId} tabIndex={0} onClick={() => setSelected((current) => (current?.deviceId === row.original.deviceId ? undefined : row.original))} onKeyDown={(event) => { if (event.key === "Enter") setSelected((current) => (current?.deviceId === row.original.deviceId ? undefined : row.original)); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{pageDevices.map((device) => <Button className="pi-mobile-card pi-device-mobile-card" key={device.deviceId} onClick={() => setSelected(device)}><span><strong>{device.platform}</strong><Badge tone={device.status === "trusted" ? "success" : "danger"}>{i18n.text(device.status === "trusted" ? "trustedStatus" : "revoked")}</Badge></span><small>{compact(device.keyFingerprint)}</small>{localDeviceIds.has(device.deviceId) ? <small>{i18n.text("trustedThisBrowser")}</small> : null}</Button>)}</div></> : null}
       </div>
+      {loadState === "ready" ? <PaginationBar page={safePage} pageSize={pageSize} itemCount={pageDevices.length} total={devices.length} hasPrevious={safePage > 1} hasNext={safePage < totalPages} i18n={i18n} onPrevious={() => setPage((p) => Math.max(1, p - 1))} onNext={() => setPage((p) => Math.min(totalPages, p + 1))} onPageSizeChange={(next) => { setPageSize(next); setPage(1); }} /> : null}
     </section>
     <RegisterDeviceDialog open={registerOpen} busy={busy} platform={browserPlatform()} i18n={i18n} onClose={() => setRegisterOpen(false)} onRegister={register} />
     <DeviceDrawer device={selected} isLocal={selected ? localDeviceIds.has(selected.deviceId) : false} mayRevoke={mayRevoke} busy={busy} i18n={i18n} onClose={() => setSelected(undefined)} onRevoke={(device) => setRevokeTarget(device)} />
