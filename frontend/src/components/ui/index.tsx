@@ -3,8 +3,9 @@ import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import * as SelectPrimitive from "@radix-ui/react-select";
-import { Check, ChevronDown, X } from "lucide-react";
-import React, { cloneElement, isValidElement, useRef } from "react";
+import { Check, ChevronDown, Minus, PanelRightClose, X } from "lucide-react";
+import React, { cloneElement, createContext, isValidElement, useContext, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type {
   ButtonHTMLAttributes,
   ChangeEvent,
@@ -17,6 +18,14 @@ import type {
 import { SelectOption } from "./select-option";
 
 export { SelectOption };
+export {
+  DEFAULT_PAGE_SIZE,
+  PAGE_SIZE_OPTIONS,
+  PaginationBar,
+  type PageSizeOption,
+  type PaginationBarProps,
+} from "./PaginationBar";
+export { RowActions, type RowAction, type RowActionsProps } from "./RowActions";
 
 const EMPTY_SELECT_VALUE = "__praxis_empty__";
 
@@ -63,6 +72,7 @@ export function Input({ className = "", unstyled = false, ...props }: React.Comp
 export function Checkbox({
   className = "",
   checked,
+  indeterminate = false,
   defaultChecked,
   disabled,
   onChange,
@@ -71,7 +81,8 @@ export function Checkbox({
   required,
   id,
   ...props
-}: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & { indeterminate?: boolean }) {
+  const resolvedChecked = indeterminate ? "indeterminate" : checked;
   return (
     <CheckboxPrimitive.Root
       id={id}
@@ -79,7 +90,7 @@ export function Checkbox({
       value={value !== undefined ? String(value) : undefined}
       required={required}
       disabled={disabled}
-      checked={checked}
+      checked={resolvedChecked}
       defaultChecked={defaultChecked}
       className={`pi-checkbox ${className}`.trim()}
       onCheckedChange={(state) => {
@@ -96,7 +107,7 @@ export function Checkbox({
       title={props.title}
     >
       <CheckboxPrimitive.Indicator className="pi-checkbox-indicator">
-        <Check aria-hidden="true" size={13} strokeWidth={2.75} />
+        {indeterminate ? <Minus aria-hidden="true" size={13} strokeWidth={2.75} /> : <Check aria-hidden="true" size={13} strokeWidth={2.75} />}
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   );
@@ -274,7 +285,7 @@ export function Badge({ tone, children }: { tone: "success" | "danger" | "warnin
 export function Field({ label, help, error, htmlFor, children }: { label: string; help?: string; error?: string; htmlFor: string; children: ReactNode }) {
   const helpId = `${htmlFor}-help`;
   const errorId = `${htmlFor}-error`;
-  const describedBy = error ? errorId : help ? helpId : undefined;
+  const describedBy = [error ? errorId : undefined, help ? helpId : undefined].filter(Boolean).join(" ") || undefined;
   const control = isValidElement<{ "aria-describedby"?: string }>(children)
     ? cloneElement(children, {
         "aria-describedby": [children.props["aria-describedby"], describedBy].filter(Boolean).join(" ") || undefined,
@@ -282,14 +293,60 @@ export function Field({ label, help, error, htmlFor, children }: { label: string
     : children;
   return (
     <div className="pi-field">
-      <label className="pi-label" htmlFor={htmlFor}>{label}</label>
+      {help ? (
+        <span className="praxis-title">
+          <label className="pi-label" htmlFor={htmlFor}>{label}</label>
+          <praxis-tip label={label} text={help} description-id={helpId} />
+        </span>
+      ) : (
+        <label className="pi-label" htmlFor={htmlFor}>{label}</label>
+      )}
       {control}
-      {error ? <p className="pi-field-error" id={errorId} role="alert">{error}</p> : help ? <p className="pi-field-help" id={helpId}>{help}</p> : null}
+      {error ? <p className="pi-field-error" id={errorId} role="alert">{error}</p> : null}
     </div>
   );
 }
 
-export const Dialog = DialogPrimitive.Root;
+const INSPECTOR_WIDTH_KEY = "praxis.console.inspectorWidth";
+const INSPECTOR_DEFAULT_WIDTH = 460;
+const INSPECTOR_MIN_WIDTH = 340;
+const INSPECTOR_MAX_WIDTH = 720;
+
+const DialogContext = createContext<{ open?: boolean; onOpenChange?: (open: boolean) => void }>({});
+
+function readInspectorWidth(): number {
+  try {
+    if (typeof window === "undefined") return INSPECTOR_DEFAULT_WIDTH;
+    const raw = window.localStorage.getItem(INSPECTOR_WIDTH_KEY);
+    const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+    if (Number.isFinite(parsed)) {
+      return Math.min(INSPECTOR_MAX_WIDTH, Math.max(INSPECTOR_MIN_WIDTH, parsed));
+    }
+  } catch {
+    // Ignore storage access failures in restricted environments.
+  }
+  return INSPECTOR_DEFAULT_WIDTH;
+}
+
+function writeInspectorWidth(width: number): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(INSPECTOR_WIDTH_KEY, String(Math.round(width)));
+    }
+  } catch {
+    // Ignore storage access failures in restricted environments.
+  }
+}
+
+export function Dialog({ open, onOpenChange, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  return (
+    <DialogContext.Provider value={{ open, onOpenChange }}>
+      <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} {...props}>
+        {children}
+      </DialogPrimitive.Root>
+    </DialogContext.Provider>
+  );
+}
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
@@ -309,11 +366,135 @@ export function useDialogReturnFocus() {
   return { remember, restore };
 }
 
+function InspectorPane({
+  title,
+  description,
+  closeLabel,
+  onClose,
+  children,
+}: {
+  title: string;
+  description?: string;
+  closeLabel: string;
+  onClose?: () => void;
+  children: ReactNode;
+}) {
+  const [width, setWidth] = useState<number>(readInspectorWidth);
+  const [resizing, setResizing] = useState(false);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.dataset.praxisInspectorOpen = "true";
+    document.documentElement.style.setProperty("--praxis-inspector-width", `${width}px`);
+    return () => {
+      delete document.documentElement.dataset.praxisInspectorOpen;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.style.setProperty("--praxis-inspector-width", `${width}px`);
+  }, [width]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !onClose) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (typeof window === "undefined") return;
+    event.preventDefault();
+    setResizing(true);
+    let latestWidth = width;
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const next = Math.min(
+        INSPECTOR_MAX_WIDTH,
+        Math.max(INSPECTOR_MIN_WIDTH, Math.round(window.innerWidth - moveEvent.clientX)),
+      );
+      latestWidth = next;
+      setWidth(next);
+    };
+    const onPointerUp = () => {
+      setResizing(false);
+      writeInspectorWidth(latestWidth);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+  };
+
+  const resetWidth = () => {
+    setWidth(INSPECTOR_DEFAULT_WIDTH);
+    writeInspectorWidth(INSPECTOR_DEFAULT_WIDTH);
+  };
+
+  const pane = (
+    <aside
+      className="praxis-inspector-pane pi-inspector-pane"
+      role="complementary"
+      aria-label={title}
+      style={{ width: `min(${width}px, 100vw)` }}
+    >
+      <div
+        className="praxis-inspector-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={title}
+        data-resizing={resizing ? "true" : undefined}
+        onPointerDown={startResize}
+        onDoubleClick={resetWidth}
+      />
+      <div className="pi-dialog-heading">
+        <div>
+          <h2 className="pi-dialog-title">{title}</h2>
+          {description ? <p className="pi-dialog-description">{description}</p> : null}
+        </div>
+        <button
+          type="button"
+          className="pi-inspector-collapse"
+          aria-label={closeLabel}
+          onClick={() => onClose?.()}
+        >
+          <PanelRightClose aria-hidden="true" size={16} />
+          <span>{closeLabel}</span>
+        </button>
+      </div>
+      {children}
+    </aside>
+  );
+
+  if (typeof document === "undefined") return pane;
+  return createPortal(pane, document.body);
+}
+
 export function DialogContent({ title, description, closeLabel, children, kind = "dialog", editor, onCloseAutoFocus }: { title: string; description?: string; closeLabel: string; children: ReactNode; kind?: "dialog" | "drawer" | "wide"; editor?: "create" | "edit"; onCloseAutoFocus?: React.ComponentProps<typeof DialogPrimitive.Content>["onCloseAutoFocus"] }) {
+  const dialogContext = useContext(DialogContext);
+  if (kind === "drawer") {
+    if (dialogContext.open === false) return null;
+    return (
+      <InspectorPane
+        title={title}
+        description={description}
+        closeLabel={closeLabel}
+        onClose={() => dialogContext.onOpenChange?.(false)}
+      >
+        {children}
+      </InspectorPane>
+    );
+  }
+  const wrapBody = !editor;
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="pi-overlay" />
-      <DialogPrimitive.Content className={kind === "drawer" ? "pi-drawer" : kind === "wide" ? "pi-dialog pi-dialog--wide" : "pi-dialog"} data-product-list-editor={editor} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogPrimitive.Content className={kind === "wide" ? "pi-dialog pi-dialog--wide" : "pi-dialog"} data-product-list-editor={editor} onCloseAutoFocus={onCloseAutoFocus}>
         <div className="pi-dialog-heading">
           <div>
             <DialogPrimitive.Title className="pi-dialog-title">{title}</DialogPrimitive.Title>
@@ -321,7 +502,7 @@ export function DialogContent({ title, description, closeLabel, children, kind =
           </div>
           <DialogPrimitive.Close className="pi-icon-button" aria-label={closeLabel}><X aria-hidden="true" size={18} /></DialogPrimitive.Close>
         </div>
-        {children}
+        {wrapBody ? <div className="pi-dialog-body">{children}</div> : children}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   );
@@ -337,9 +518,13 @@ export function AlertDialogContent({ title, description, children }: { title: st
     <AlertDialogPrimitive.Portal>
       <AlertDialogPrimitive.Overlay className="pi-overlay" />
       <AlertDialogPrimitive.Content className="pi-alert-dialog">
-        <AlertDialogPrimitive.Title className="pi-dialog-title">{title}</AlertDialogPrimitive.Title>
-        <AlertDialogPrimitive.Description className="pi-dialog-description">{description}</AlertDialogPrimitive.Description>
-        {children}
+        <div className="pi-dialog-heading">
+          <div>
+            <AlertDialogPrimitive.Title className="pi-dialog-title">{title}</AlertDialogPrimitive.Title>
+            <AlertDialogPrimitive.Description className="pi-dialog-description">{description}</AlertDialogPrimitive.Description>
+          </div>
+        </div>
+        <div className="pi-dialog-body">{children}</div>
       </AlertDialogPrimitive.Content>
     </AlertDialogPrimitive.Portal>
   );

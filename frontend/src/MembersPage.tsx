@@ -1,21 +1,8 @@
+import { useRoleLabels } from "./useRoleLabels";
+import { organizationChoices } from "./organizations";
+import { PageIntro } from "./components/PageIntro";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import {
-  AlertTriangle,
-  Building2,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  KeyRound,
-  MailPlus,
-  MoreHorizontal,
-  Plus,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-  Trash2,
-  UserRound,
-} from "lucide-react";
+import { AlertTriangle, Building2, CheckCircle2, Copy, KeyRound, MailPlus, Plus, RefreshCw, Search, X, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertDialog,
@@ -24,13 +11,18 @@ import {
   AlertDialogContent,
   Badge,
   Button,
+  DEFAULT_PAGE_SIZE,
   Dialog,
   DialogContent,
   Field,
   Input,
+  PaginationBar,
+  RowActions,
   Select,
   SelectOption,
   Textarea,
+  type PageSizeOption,
+  type RowAction,
 } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
@@ -89,6 +81,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
   const [status, setStatus] = useState<"all" | MemberStatus>("all");
   const [cursor, setCursor] = useState<string>();
   const [cursorHistory, setCursorHistory] = useState<Array<string | undefined>>([]);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [selected, setSelected] = useState<Member>();
   const [roleTarget, setRoleTarget] = useState<Member>();
@@ -112,7 +105,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
       return () => controller.abort();
     }
     setLoadState("loading");
-    void client.list({ after: cursor, search, ...(status === "all" ? {} : { status }) }, controller.signal)
+    void client.list({ after: cursor, limit: pageSize, search, ...(status === "all" ? {} : { status }) }, controller.signal)
       .then((value) => {
         if (requestSequence.current !== sequence || controller.signal.aborted) return;
         setPage(value);
@@ -125,7 +118,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
         setLoadState(apiFailure.status === 403 ? "denied" : "error");
       });
     return () => controller.abort();
-  }, [client, cursor, mayRead, refreshRevision, search, status]);
+  }, [client, cursor, mayRead, pageSize, refreshRevision, search, status]);
 
   useEffect(() => {
     if (!mayLoadOrganizations) {
@@ -146,7 +139,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
 
   const organizationNames = useMemo(() => new Map(organizations.map((item) => [item.organizationUnitId, item.name])), [organizations]);
   const memberNames = useMemo(() => new Map(page.items.map((item) => [item.userId, item.name])), [page.items]);
-  const openDetails = (member: Member) => setSelected(member);
+  const openDetails = (member: Member) => setSelected((current) => (current?.userId === member.userId ? undefined : member));
   const columns = useMemo<ColumnDef<Member>[]>(() => [
     {
       accessorKey: "name",
@@ -159,10 +152,58 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
     { accessorKey: "updatedAtMillis", header: i18n.text("updated"), cell: ({ getValue }) => <span className="pi-date">{i18n.date(Number(getValue()))}</span> },
     {
       id: "actions",
-      header: () => <span className="pi-sr-only">{i18n.text("actions")}</span>,
-      cell: ({ row }) => <Button variant="ghost" className="pi-row-action" aria-label={`${i18n.text("memberDetails")}: ${row.original.name}`} onClick={(event) => { event.stopPropagation(); openDetails(row.original); }}><MoreHorizontal aria-hidden="true" size={18} /></Button>,
+      header: i18n.text("actions"),
+      cell: ({ row }) => {
+        const member = row.original;
+        const canChangeStatus = member.status === "active" ? mayDisable : mayEnable;
+        const actions: RowAction[] = [];
+        if (mayListRoles) {
+          actions.push({
+            key: "roles",
+            label: i18n.text("rowActionRoles"),
+            ariaLabel: `${i18n.text("manageMemberRoles")}: ${member.name}`,
+            onSelect: () => setRoleTarget(member),
+          });
+        }
+        if (canChangeStatus) {
+          const statusLabel = i18n.text(member.status === "active" ? "rowActionDisable" : "rowActionEnable");
+          actions.push({
+            key: "status",
+            label: statusLabel,
+            ariaLabel: `${statusLabel}: ${member.name}`,
+            danger: member.status === "active",
+            disabled: preparingAction,
+            onSelect: () => void prepareStatus(member),
+          });
+        }
+        if (mayManageScopeContext) {
+          actions.push({
+            key: "scope",
+            label: i18n.text("rowActionScope"),
+            ariaLabel: `${i18n.text("manageMemberScopeContext")}: ${member.name}`,
+            onSelect: () => setScopeTarget(member),
+          });
+        }
+        if (mayViewSecurity) {
+          actions.push({
+            key: "security",
+            label: i18n.text("rowActionSecurity"),
+            ariaLabel: `${i18n.text("manageMemberSecurity")}: ${member.name}`,
+            onSelect: () => setSecurityTarget(member),
+          });
+        }
+        if (mayResend) {
+          actions.push({
+            key: "resend",
+            label: i18n.text("rowActionResend"),
+            ariaLabel: `${i18n.text("resendInvitation")}: ${member.name}`,
+            onSelect: () => setResendTarget(member),
+          });
+        }
+        return <RowActions actions={actions} moreLabel={i18n.text("moreActions")} />;
+      },
     },
-  ], [i18n, organizationNames]);
+  ], [i18n, mayDisable, mayEnable, mayListRoles, mayManageScopeContext, mayResend, mayViewSecurity, organizationNames, preparingAction]);
   const table = useReactTable({ data: page.items, columns, getCoreRowModel: getCoreRowModel() });
 
   const resetFirstPage = () => {
@@ -243,18 +284,16 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
   return (
     <main className="pi-page" lang={i18n.locale} data-product-list-page>
       <header className="pi-page-header">
-        <div><p className="pi-eyebrow">Praxis Identity</p><h1>{i18n.text("membersTitle")}</h1><p className="pi-page-description">{i18n.text("membersDescription")}</p></div>
+        <PageIntro title={i18n.text("membersTitle")} description={i18n.text("membersDescription")}
+          help={i18n.text("memberAuthorityTitle")} scope={i18n.text("humanAccountsOnly")}>
+          <p>{i18n.text("memberAuthorityBody")}</p>
+        </PageIntro>
         <div className="pi-heading-actions">
           <Button disabled={!mayCreate || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("direct")} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create"><Plus aria-hidden="true" size={17} />{i18n.text("createMemberDirectly")}</Button>
           <Button variant="primary" disabled={!mayInvite || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("invite")} title={!mayInvite ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create"><MailPlus aria-hidden="true" size={17} />{i18n.text("inviteMember")}</Button>
         </div>
       </header>
 
-      <section className="pi-authority" aria-labelledby="pi-member-authority-title">
-        <ShieldCheck aria-hidden="true" size={19} />
-        <div><h2 id="pi-member-authority-title">{i18n.text("memberAuthorityTitle")}</h2><p>{i18n.text("memberAuthorityBody")}</p></div>
-        <span className="pi-read-only"><UserRound aria-hidden="true" size={14} />{i18n.text("humanAccountsOnly")}</span>
-      </section>
 
       {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><Button unstyled onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</Button></div> : null}
       {actionFailure ? <div className="pi-inline-error pi-page-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{memberFailureMessage(actionFailure, i18n)}</div> : null}
@@ -263,9 +302,15 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
       <section className="pi-workspace" aria-label={i18n.text("membersTitle")} data-product-list-primary>
         <div className="pi-toolbar" data-product-list-query>
           <form className="pi-search" role="search" onSubmit={applySearch}>
-            <span className="pi-sr-only">{i18n.text("memberSearchLabel")}</span>
-            <Search aria-hidden="true" size={16} />
-            <Input unstyled value={searchInput} maxLength={256} onChange={(event) => setSearchInput(event.target.value)} placeholder={i18n.text("memberSearchPlaceholder")} aria-label={i18n.text("memberSearchLabel")} />
+            <Input unstyled value={searchInput} maxLength={256} onChange={(event) => setSearchInput(event.target.value)}
+              placeholder={i18n.text("memberSearchPlaceholder")} aria-label={i18n.text("memberSearchLabel")} />
+            {searchInput || search ? <Button unstyled type="button" aria-label={i18n.text("clearSearch")} onClick={() => {
+              setSearchInput("");
+              setSearch("");
+              setCursor(undefined);
+              setCursorHistory([]);
+            }}><X size={15} aria-hidden="true" /></Button> : null}
+            <Button unstyled type="submit" aria-label={i18n.text("submitSearch")}><Search size={16} aria-hidden="true" /></Button>
           </form>
           <label className="pi-filter">
             <span>{i18n.text("memberStatusFilter")}</span>
@@ -294,7 +339,31 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
             </>
           ) : null}
         </div>
-        {loadState === "ready" ? <div className="pi-pagination"><span>{i18n.text("pageNumber", { page: cursorHistory.length + 1 })}</span><div><Button disabled={cursorHistory.length === 0} onClick={() => { const history = [...cursorHistory]; setCursor(history.pop()); setCursorHistory(history); }}><ChevronLeft aria-hidden="true" size={16} />{i18n.text("previousPage")}</Button><Button disabled={!page.hasNext || !page.nextCursor} onClick={() => { setCursorHistory((history) => [...history, cursor]); setCursor(page.nextCursor); }}>{i18n.text("nextPage")}<ChevronRight aria-hidden="true" size={16} /></Button></div></div> : null}
+        {loadState === "ready" ? (
+          <PaginationBar
+            page={cursorHistory.length + 1}
+            pageSize={pageSize}
+            itemCount={page.items.length}
+            total={page.total}
+            hasPrevious={cursorHistory.length > 0}
+            hasNext={Boolean(page.hasNext && page.nextCursor)}
+            i18n={i18n}
+            onPrevious={() => {
+              const history = [...cursorHistory];
+              setCursor(history.pop());
+              setCursorHistory(history);
+            }}
+            onNext={() => {
+              setCursorHistory((history) => [...history, cursor]);
+              setCursor(page.nextCursor);
+            }}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setCursor(undefined);
+              setCursorHistory([]);
+            }}
+          />
+        ) : null}
       </section>
 
       <MemberDrawer
@@ -316,7 +385,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
         onScopeContext={(member) => { setSelected(undefined); setScopeTarget(member); }}
         onSecurity={(member) => { setSelected(undefined); setSecurityTarget(member); }}
       />
-      <MemberRolesDialog member={roleTarget} client={client} i18n={i18n} canAssign={mayAssignRoles} canRevoke={mayRevokeRoles} onClose={() => setRoleTarget(undefined)} />
+      <MemberRolesDialog host={host} member={roleTarget} client={client} i18n={i18n} canAssign={mayAssignRoles} canRevoke={mayRevokeRoles} onClose={() => setRoleTarget(undefined)} />
       <MemberScopeContextDialog member={scopeTarget} client={client} organizations={organizations} i18n={i18n} onClose={() => setScopeTarget(undefined)} onSaved={() => { setScopeTarget(undefined); setNotice(i18n.text("memberScopeContextSaved")); resetFirstPage(); }} />
       <MemberSecurityDialog member={securityTarget} client={client} i18n={i18n} canRevoke={mayRevokeFactor} onClose={() => setSecurityTarget(undefined)} onRevoked={() => setNotice(i18n.text("memberSecurityRevokeSuccess"))} />
       <MemberEditor mode={creationMode} organizations={organizations} i18n={i18n} onClose={() => setCreationMode(undefined)} onSave={saveMember} />
@@ -363,7 +432,7 @@ function MemberEditor({ mode, organizations, i18n, onClose, onSave }: { mode?: C
             <div className="pi-form-grid">
             <Field label={i18n.text("memberName")} help={i18n.text("memberNameHelp")} error={errors.name} htmlFor="pi-member-name"><Input id="pi-member-name" autoFocus value={value.name} maxLength={256} onChange={(event) => update("name", event.target.value)} /></Field>
             <Field label={i18n.text("memberEmail")} help={i18n.text("memberEmailHelp")} error={errors.email} htmlFor="pi-member-email"><Input id="pi-member-email" type="email" value={value.email} maxLength={320} onChange={(event) => update("email", event.target.value)} /></Field>
-            <Field label={i18n.text("memberOrganization")} help={i18n.text("memberOrganizationHelp")} error={errors.organizationId} htmlFor="pi-member-org"><Select id="pi-member-org" value={value.organizationId} onChange={(event) => update("organizationId", event.target.value)}><SelectOption value="">{i18n.text("selectOrganization")}</SelectOption>{organizations.map((organization) => <SelectOption key={organization.organizationUnitId} value={organization.organizationUnitId}>{"—".repeat(Math.min(organization.depth, 6))} {organization.name} · {organization.code}</SelectOption>)}</Select></Field>
+            <Field label={i18n.text("memberOrganization")} help={i18n.text("memberOrganizationHelp")} error={errors.organizationId} htmlFor="pi-member-org"><praxis-choice config={{ inputId: "pi-member-org", label: i18n.text("memberOrganization"), value: value.organizationId, placeholder: i18n.text("selectOrganization"), options: organizationChoices(organizations), onPick: id => update("organizationId", id) }} /></Field>
             <Field label={i18n.text("memberWorkerType")} help={i18n.text("memberWorkerTypeHelp")} htmlFor="pi-member-worker-type"><Select id="pi-member-worker-type" value={value.workerType} onChange={(event) => update("workerType", event.target.value as MemberWorkerType)}>{memberWorkerTypes.map((workerType) => <SelectOption key={workerType} value={workerType}>{i18n.text(memberWorkerTypeMessage(workerType))}</SelectOption>)}</Select></Field>
             <Field label={i18n.text("memberWorkerNumber")} help={i18n.text("memberWorkerNumberHelp")} error={errors.workerNumber} htmlFor="pi-member-worker-number"><Input id="pi-member-worker-number" value={value.workerNumber ?? ""} maxLength={128} onChange={(event) => update("workerNumber", event.target.value || undefined)} /></Field>
             <Field label={i18n.text("memberLocale")} help={i18n.text("memberLocaleHelp")} htmlFor="pi-member-locale"><Select id="pi-member-locale" value={value.locale} onChange={(event) => update("locale", event.target.value as MemberInput["locale"])}><SelectOption value="en-US">English</SelectOption><SelectOption value="zh-CN">简体中文</SelectOption><SelectOption value="ja-JP">日本語</SelectOption></Select></Field>
@@ -478,11 +547,11 @@ function MemberSecurityDialog({ member, client, i18n, canRevoke, onClose, onRevo
         <Fact label={i18n.text("memberSecurityAccountState")} value={i18n.text(profile.locked ? "memberSecurityLocked" : "memberSecurityUnlocked")} />
       </div>
       <section className="pi-detail-section">
-        <div className="pi-section-heading"><div><h3>{i18n.text("memberSecurityCredential")}</h3><p>{i18n.text("memberSecurityCredentialHelp")}</p></div></div>
+        <div className="pi-section-heading"><span className="praxis-title"><h3>{i18n.text("memberSecurityCredential")}</h3><praxis-tip label={i18n.text("memberSecurityCredential")} text={i18n.text("memberSecurityCredentialHelp")} /></span></div>
         {profile.credential ? <div className="pi-detail-grid"><Fact label={i18n.text("memberSecurityPasswordUpdated")} value={profile.credential.passwordUpdatedAtMillis ? i18n.date(profile.credential.passwordUpdatedAtMillis) : i18n.text("never")} /><Fact label={i18n.text("memberSecurityLastLogin")} value={profile.credential.lastLoginAtMillis ? i18n.date(profile.credential.lastLoginAtMillis) : i18n.text("never")} /><Fact label={i18n.text("memberSecurityPasswordChange")} value={i18n.text(profile.credential.mustChangePassword ? "memberSecurityRequired" : "memberSecurityNotRequired")} /></div> : <p>{i18n.text("memberSecurityCredentialUnavailable")}</p>}
       </section>
       <section className="pi-detail-section">
-        <div className="pi-section-heading"><div><h3>{i18n.text("memberSecurityFactors")}</h3><p>{i18n.text("memberSecurityFactorsHelp")}</p></div></div>
+        <div className="pi-section-heading"><span className="praxis-title"><h3>{i18n.text("memberSecurityFactors")}</h3><praxis-tip label={i18n.text("memberSecurityFactors")} text={i18n.text("memberSecurityFactorsHelp")} /></span></div>
         {profile.factors.length === 0 ? <MemberState kind="empty" title={i18n.text("memberSecurityNoFactors")} body={i18n.text("memberSecurityNoFactorsBody")} /> : (
           <ul className="pi-member-factors" role="list">
             {profile.factors.map((factor) => {
@@ -623,12 +692,12 @@ function MemberScopeContextDialog({ member, client, organizations, i18n, onClose
         {loading ? <MemberState kind="loading" title={i18n.text("memberScopeContextLoading")} /> : <>
           <div className="pi-sensitive-note"><ShieldCheck aria-hidden="true" size={18} /><span><strong>{i18n.text("memberScopeAuthorityTitle")}</strong><small>{i18n.text("memberScopeAuthorityBody")}</small></span></div>
           <div className="pi-form-grid">
-            <Field label={i18n.text("memberOrganization")} help={i18n.text("memberScopeOrganizationHelp")} htmlFor="member-scope-org"><Select id="member-scope-org" value={value.organizationId} onChange={(event) => update("organizationId", event.target.value)}><SelectOption value="">{i18n.text("selectOrganization")}</SelectOption>{organizations.map((organization) => <SelectOption key={organization.organizationUnitId} value={organization.organizationUnitId}>{organization.name} · {organization.code}</SelectOption>)}</Select></Field>
-            <Field label={i18n.text("memberSupportOrganization")} help={i18n.text("memberSupportOrganizationHelp")} htmlFor="member-scope-support"><Select id="member-scope-support" value={value.supportOrganizationId ?? ""} onChange={(event) => update("supportOrganizationId", event.target.value)}><SelectOption value="">{i18n.text("notAssigned")}</SelectOption>{organizations.map((organization) => <SelectOption key={organization.organizationUnitId} value={organization.organizationUnitId}>{organization.name} · {organization.code}</SelectOption>)}</Select></Field>
-            <Field label={i18n.text("memberManager")} help={i18n.text("memberManagerHelp")} htmlFor="member-scope-manager"><Select id="member-scope-manager" value={value.managerUserId ?? ""} onChange={(event) => update("managerUserId", event.target.value)}><SelectOption value="">{i18n.text("notAssigned")}</SelectOption>{managers.map((manager) => <SelectOption key={manager.userId} value={manager.userId}>{manager.name} · {manager.email}</SelectOption>)}</Select></Field>
+            <Field label={i18n.text("memberOrganization")} help={i18n.text("memberScopeOrganizationHelp")} htmlFor="member-scope-org"><praxis-choice config={{ inputId: "member-scope-org", label: i18n.text("memberOrganization"), value: value.organizationId, placeholder: i18n.text("selectOrganization"), options: organizationChoices(organizations), onPick: id => update("organizationId", id) }} /></Field>
+            <Field label={i18n.text("memberSupportOrganization")} help={i18n.text("memberSupportOrganizationHelp")} htmlFor="member-scope-support">{organizations.length > 5 || organizations.some(unit => unit.parentId) ? <praxis-choice config={{ inputId: "member-scope-support", label: i18n.text("memberSupportOrganization"), value: value.supportOrganizationId ?? "", placeholder: i18n.text("selectOrganization"), options: organizationChoices(organizations), onPick: id => update("supportOrganizationId", id) }} /> : <Select id="member-scope-support" value={value.supportOrganizationId ?? ""} onChange={(event) => update("supportOrganizationId", event.target.value)}><SelectOption value="">{i18n.text("notAssigned")}</SelectOption>{organizations.map((organization) => <SelectOption key={organization.organizationUnitId} value={organization.organizationUnitId}>{organization.name} · {organization.code}</SelectOption>)}</Select>}</Field>
+            <Field label={i18n.text("memberManager")} help={i18n.text("memberManagerHelp")} htmlFor="member-scope-manager"><praxis-choice config={{ inputId: "member-scope-manager", label: i18n.text("memberManager"), value: value.managerUserId ?? "", placeholder: i18n.text("notAssigned"), options: managers.map(manager => ({ value: manager.userId, label: manager.name, detail: manager.email })), onPick: id => update("managerUserId", id) }} /></Field>
           </div>
           <section className="pi-role-impact-preview">
-            <header><div><strong>{i18n.text("memberScopeImpactTitle")}</strong><span>{i18n.text("memberScopeImpactHelp")}</span></div><Button disabled={busy || !changed || !valid} onClick={() => void preview()}><ShieldCheck size={16} />{i18n.text(impactCurrent ? "refreshImpact" : "previewImpact")}</Button></header>
+            <header><div className="praxis-title"><strong>{i18n.text("memberScopeImpactTitle")}</strong><praxis-tip label={i18n.text("memberScopeImpactTitle")} text={i18n.text("memberScopeImpactHelp")} /></div><Button disabled={busy || !changed || !valid} onClick={() => void preview()}><ShieldCheck size={16} />{i18n.text(impactCurrent ? "refreshImpact" : "previewImpact")}</Button></header>
             {impactCurrent && impact ? <><div className="pi-impact-grid"><Fact label={i18n.text("memberScopeRevisionChange")} value={i18n.text(impact.scopeRevisionWillChange ? "yes" : "no")} /><Fact label={i18n.text("memberScopeSessionImpact")} value={i18n.text(impact.sessionsRequireReauthorization ? "yes" : "no")} /><Fact label={i18n.text("memberScopeReportingImpact")} value={String(impact.affectedReportingUserCount)} /></div><div className="pi-form-grid"><Definition label={i18n.text("memberScopeCurrentOrganization")} value={organizationNames.get(impact.current.organizationId) ?? impact.current.organizationId} /><Definition label={i18n.text("memberScopeProposedOrganization")} value={organizationNames.get(impact.proposed.organizationId) ?? impact.proposed.organizationId} /><Definition label={i18n.text("memberScopeProposedManager")} value={impact.proposed.managerUserId ? managerNames.get(impact.proposed.managerUserId) ?? impact.proposed.managerUserId : i18n.text("notAssigned")} /></div></> : <p className="pi-muted">{changed ? i18n.text("memberScopePreviewRequired") : i18n.text("memberScopeNoChanges")}</p>}
           </section>
           <Field label={i18n.text("businessReason")} help={i18n.text("memberScopeReasonHelp")} htmlFor="member-scope-reason"><Textarea id="member-scope-reason" maxLength={512} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
@@ -640,7 +709,7 @@ function MemberScopeContextDialog({ member, client, organizations, i18n, onClose
   </Dialog>;
 }
 
-function MemberRolesDialog({ member, client, i18n, canAssign, canRevoke, onClose }: { member?: Member; client: ReturnType<typeof memberClient>; i18n: Translator; canAssign: boolean; canRevoke: boolean; onClose(): void }) {
+function MemberRolesDialog({ host, member, client, i18n, canAssign, canRevoke, onClose }: { host: PraxisIdentityHost; member?: Member; client: ReturnType<typeof memberClient>; i18n: Translator; canAssign: boolean; canRevoke: boolean; onClose(): void }) {
   const [assignments, setAssignments] = useState<MemberRoleAssignment[]>([]);
   const [roles, setRoles] = useState<AssignableMemberRole[]>([]);
   const [schemaHash, setSchemaHash] = useState<string>();
@@ -700,10 +769,10 @@ function MemberRolesDialog({ member, client, i18n, canAssign, canRevoke, onClose
   const activeAssignments = useMemo(() => assignments.filter(currentMemberRoleAssignment), [assignments]);
   const activeRoleIds = useMemo(() => new Set(activeAssignments.map((assignment) => assignment.roleId)), [activeAssignments]);
   const availableRoles = useMemo(() => roles.filter((role) => !activeRoleIds.has(role.roleId)), [activeRoleIds, roles]);
-  const roleLabels = useMemo(() => new Map(roles.map((role) => [role.roleId, role.label])), [roles]);
+  const roleLabels = useRoleLabels(host, activeAssignments, roles);
 
   useEffect(() => {
-    if (!availableRoles.some((role) => role.roleId === roleId)) setRoleId(availableRoles[0]?.roleId ?? "");
+    if (roleId && !availableRoles.some(role => role.roleId === roleId)) setRoleId("");
   }, [availableRoles, roleId]);
 
   const assign = async (event: FormEvent) => {
@@ -764,10 +833,10 @@ function MemberRolesDialog({ member, client, i18n, canAssign, canRevoke, onClose
           {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span></div> : null}
           {failure ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} /><span>{memberFailureMessage(failure, i18n)}</span><Button onClick={() => setRevision((value) => value + 1)}>{i18n.text("retry")}</Button></div> : null}
           <section className="pi-detail-section" aria-busy={loading}>
-            <div className="pi-section-heading"><div><h3>{i18n.text("currentMemberRoles")}</h3><p>{i18n.text("currentMemberRolesHelp")}</p></div><Badge tone={member.status === "active" ? "success" : "neutral"}>{i18n.text(member.status === "active" ? "active" : "memberDisabledStatus")}</Badge></div>
-            {loading ? <MemberState kind="loading" title={i18n.text("memberRolesLoading")} /> : activeAssignments.length === 0 ? <p className="pi-muted">{i18n.text("noMemberRoles")}</p> : <div className="pi-role-chip-list">{activeAssignments.map((assignment) => <span className="pi-role-chip" key={`${assignment.roleId}:${assignment.source ?? ""}:${assignment.validUntil ?? assignment.expiresAt ?? ""}`}><span><strong>{roleLabels.get(assignment.roleId) ?? assignment.roleId}</strong><small>{assignment.validUntil || assignment.expiresAt ? i18n.text("memberRoleExpires", { date: i18n.date(Date.parse(assignment.validUntil ?? assignment.expiresAt ?? "")) }) : i18n.text("memberRoleNoExpiry")}</small></span>{canRevoke ? <Button unstyled aria-label={`${i18n.text("revokeRole")}: ${roleLabels.get(assignment.roleId) ?? assignment.roleId}`} onClick={() => { setRevokeTarget(assignment); setRevokeReason(""); setRevokeError(""); }}><Trash2 aria-hidden="true" size={14} /></Button> : null}</span>)}</div>}
+            <div className="pi-section-heading"><span className="praxis-title"><h3>{i18n.text("currentMemberRoles")}</h3><praxis-tip label={i18n.text("currentMemberRoles")} text={i18n.text("currentMemberRolesHelp")} /></span><Badge tone={member.status === "active" ? "success" : "neutral"}>{i18n.text(member.status === "active" ? "active" : "memberDisabledStatus")}</Badge></div>
+            {loading ? <MemberState kind="loading" title={i18n.text("memberRolesLoading")} /> : activeAssignments.length === 0 ? <p className="pi-muted">{i18n.text("noMemberRoles")}</p> : <div className="pi-role-chip-list">{activeAssignments.map((assignment) => <span className="pi-role-chip" key={`${assignment.roleId}:${assignment.source ?? ""}:${assignment.validUntil ?? assignment.expiresAt ?? ""}`}><span><strong title={assignment.roleId}>{roleLabels.get(assignment.roleId) ?? assignment.roleId}</strong><small>{assignment.validUntil || assignment.expiresAt ? i18n.text("memberRoleExpires", { date: i18n.date(Date.parse(assignment.validUntil ?? assignment.expiresAt ?? "")) }) : i18n.text("memberRoleNoExpiry")}</small></span>{canRevoke ? <Button unstyled aria-label={`${i18n.text("revokeRole")}: ${roleLabels.get(assignment.roleId) ?? assignment.roleId}`} onClick={() => { setRevokeTarget(assignment); setRevokeReason(""); setRevokeError(""); }}><Trash2 aria-hidden="true" size={14} /></Button> : null}</span>)}</div>}
           </section>
-          {canAssign ? <section className="pi-detail-section"><div className="pi-section-heading"><div><h3>{i18n.text("assignMemberRole")}</h3><p>{i18n.text("assignMemberRoleHelp")}</p></div></div>{member.status !== "active" ? <p className="pi-muted">{i18n.text("memberRoleDisabledHelp")}</p> : <form className="pi-form pi-member-role-form" onSubmit={(event) => void assign(event)}><Field label={i18n.text("role")} htmlFor="member-role"><Select id="member-role" value={roleId} disabled={loading || availableRoles.length === 0} onChange={(event) => setRoleId(event.target.value)}>{availableRoles.map((role) => <SelectOption key={role.roleId} value={role.roleId}>{role.label} ({role.key})</SelectOption>)}</Select></Field><Field label={i18n.text("roleValidUntil")} help={i18n.text("roleValidUntilHelp")} htmlFor="member-role-until"><Input id="member-role-until" type="datetime-local" value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></Field><Field label={i18n.text("businessReason")} help={i18n.text("memberRoleReasonHelp")} htmlFor="member-role-reason"><Textarea id="member-role-reason" value={reason} maxLength={512} onChange={(event) => setReason(event.target.value)} /></Field>{availableRoles.length === 0 && !loading ? <p className="pi-muted">{i18n.text("noAssignableMemberRoles")}</p> : null}{formError ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{formError}</div> : null}<div className="pi-dialog-actions"><Button type="submit" variant="primary" disabled={saving || loading || availableRoles.length === 0 || !schemaHash}>{saving ? i18n.text("savingRole") : i18n.text("assignMemberRole")}</Button></div></form>}</section> : null}
+          {canAssign ? <section className="pi-detail-section"><div className="pi-section-heading"><span className="praxis-title"><h3>{i18n.text("assignMemberRole")}</h3><praxis-tip label={i18n.text("assignMemberRole")} text={i18n.text("assignMemberRoleHelp")} /></span></div>{member.status !== "active" ? <p className="pi-muted">{i18n.text("memberRoleDisabledHelp")}</p> : <form className="pi-form pi-member-role-form" onSubmit={(event) => void assign(event)}><Field label={i18n.text("role")} htmlFor="member-role">{availableRoles.length > 5 ? <praxis-choice config={{ inputId: "member-role", label: i18n.text("role"), value: roleId, options: availableRoles.map(role => ({ value: role.roleId, label: role.label, detail: role.key })), onPick: setRoleId }} /> : <Select id="member-role" value={roleId} disabled={loading || availableRoles.length === 0} onChange={(event) => setRoleId(event.target.value)}><SelectOption value="">{i18n.text("pickRole")}</SelectOption>{availableRoles.map((role) => <SelectOption key={role.roleId} value={role.roleId}>{role.label} ({role.key})</SelectOption>)}</Select>}</Field><Field label={i18n.text("roleValidUntil")} help={i18n.text("roleValidUntilHelp")} htmlFor="member-role-until"><Input id="member-role-until" type="datetime-local" value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></Field><Field label={i18n.text("businessReason")} help={i18n.text("memberRoleReasonHelp")} htmlFor="member-role-reason"><Textarea id="member-role-reason" value={reason} maxLength={512} onChange={(event) => setReason(event.target.value)} /></Field>{availableRoles.length === 0 && !loading ? <p className="pi-muted">{i18n.text("noAssignableMemberRoles")}</p> : null}{formError ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{formError}</div> : null}<div className="pi-dialog-actions"><Button type="submit" variant="primary" disabled={saving || loading || !roleId || !schemaHash}>{saving ? i18n.text("savingRole") : i18n.text("assignMemberRole")}</Button></div></form>}</section> : null}
           <div className="pi-dialog-actions"><Button onClick={onClose} disabled={saving || revoking}>{i18n.text("close")}</Button></div>
         </div>
       </DialogContent> : null}

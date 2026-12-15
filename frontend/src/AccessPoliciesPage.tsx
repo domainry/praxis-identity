@@ -1,5 +1,8 @@
+import { roleOptions } from "./choices";
+import { roleClient, rolePermissions } from "./project-client";
+import { PageIntro } from "./components/PageIntro";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { AlertTriangle, CheckCircle2, ClipboardCheck, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   accessPolicyClient,
@@ -25,9 +28,11 @@ import {
   DialogContent,
   Field,
   Input,
+  RowActions,
   Select,
   Textarea,
   useDialogReturnFocus,
+  type RowAction,
 } from "./components/ui";
 import { SelectOption } from "./components/ui/select-option";
 import type { PraxisIdentityHost } from "./contracts";
@@ -49,6 +54,7 @@ export function AccessPoliciesPage({ host }: { host: PraxisIdentityHost }) {
   const mayDecide = host.hasCapability(accessPolicyPermissions.decide);
   const [state, setState] = useState<LoadState>("loading");
   const [failure, setFailure] = useState<ApiFailure>();
+  const [reportState, setReportState] = useState<LoadState>("loading");
   const [report, setReport] = useState(emptyReport);
   const [reviews, setReviews] = useState<AccessReview[]>([]);
   const [status, setStatus] = useState<"all" | AccessReviewStatus>("open");
@@ -66,20 +72,25 @@ export function AccessPoliciesPage({ host }: { host: PraxisIdentityHost }) {
     }
     setState("loading");
     setFailure(undefined);
-    try {
-      const [nextReport, nextReviews] = await Promise.all([
-        mayReadReport ? client.report(signal) : Promise.resolve(emptyReport),
-        mayReadReviews ? client.reviews(status, signal) : Promise.resolve({ items: [], total: 0 }),
-      ]);
-      if (signal?.aborted || current !== sequence.current) return;
-      setReport(nextReport);
-      setReviews(nextReviews.items);
+    setReportState("loading");
+    const [nextReport, nextReviews] = await Promise.allSettled([
+      mayReadReport ? client.report(signal) : Promise.resolve(emptyReport),
+      mayReadReviews ? client.reviews(status, signal) : Promise.resolve({ items: [] }),
+    ]);
+    if (signal?.aborted || current !== sequence.current) return;
+    if (nextReport.status === "fulfilled") {
+      setReport(nextReport.value);
+      setReportState("ready");
+    } else {
+      setReportState("error");
+    }
+    if (nextReviews.status === "fulfilled") {
+      setReviews(nextReviews.value.items);
       setState("ready");
-    } catch (error) {
-      if (signal?.aborted || current !== sequence.current) return;
-      const next = asFailure(error);
+    } else {
+      const next = asFailure(nextReviews.reason);
       setFailure(next);
-      setState(next.status === 403 ? "denied" : "error");
+      setState(next.status === 403 || next.status === 401 ? "denied" : "error");
     }
   }, [client, mayReadReport, mayReadReviews, status]);
 
@@ -100,16 +111,33 @@ export function AccessPoliciesPage({ host }: { host: PraxisIdentityHost }) {
     { id: "lastUsed", header: i18n.text("accessLastUsed"), cell: ({ row }) => formatDate(row.original.item.lastUsedAt, i18n) },
     { id: "due", header: i18n.text("accessDue"), cell: ({ row }) => formatDate(row.original.review.dueAt, i18n) },
     { id: "status", header: i18n.text("status"), cell: ({ row }) => <Badge tone={row.original.item.status === "pending" ? "warning" : "success"}>{i18n.text(row.original.item.status === "pending" ? "accessPending" : "accessCompleted")}</Badge> },
-    { id: "actions", header: () => <span className="pi-sr-only">{i18n.text("actions")}</span>, cell: ({ row }) => <Button variant="ghost" aria-label={`${i18n.text("accessReviewItem")}: ${row.original.item.userId}`} onClick={() => openReview(row.original)}><ClipboardCheck aria-hidden="true" size={16} />{i18n.text(row.original.item.status === "pending" ? "accessReview" : "accessDetails")}</Button> },
+    {
+      id: "actions",
+      header: i18n.text("actions"),
+      cell: ({ row }) => {
+        const reviewRow = row.original;
+        const actions: RowAction[] = [
+          {
+            key: "review",
+            label: i18n.text(reviewRow.item.status === "pending" ? "accessReview" : "accessDetails"),
+            ariaLabel: `${i18n.text("accessReviewItem")}: ${reviewRow.item.userId}`,
+            onSelect: () => openReview(reviewRow),
+          },
+        ];
+        return <RowActions actions={actions} moreLabel={i18n.text("moreActions")} />;
+      },
+    },
   ], [i18n, openReview]);
   const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel() });
+  const [issueKey, setIssueKey] = useState<string>();
   const issues = [
-    { key: "orphan", label: i18n.text("accessOrphanPermissions"), count: report.orphanPermissions.length },
-    { key: "roles", label: i18n.text("accessRolesWithoutMembers"), count: report.rolesWithoutMembers.length },
-    { key: "expired", label: i18n.text("accessExpiredEntitlements"), count: report.expiredEntitlements.length },
-    { key: "unbound", label: i18n.text("accessUnboundAssignments"), count: report.unboundAssignments.length },
-    { key: "drift", label: i18n.text("accessAuthorizationDrift"), count: report.authorizationDrift.length },
+    { key: "orphan", label: i18n.text("accessOrphanPermissions"), help: i18n.text("orphanHelp"), entries: report.orphanPermissions },
+    { key: "roles", label: i18n.text("accessRolesWithoutMembers"), help: i18n.text("rolesHelp"), entries: report.rolesWithoutMembers },
+    { key: "expired", label: i18n.text("accessExpiredEntitlements"), help: i18n.text("expiredHelp"), entries: report.expiredEntitlements },
+    { key: "unbound", label: i18n.text("accessUnboundAssignments"), help: i18n.text("unboundHelp"), entries: report.unboundAssignments },
+    { key: "drift", label: i18n.text("accessAuthorizationDrift"), help: i18n.text("driftHelp"), entries: report.authorizationDrift },
   ];
+  const selectedIssue = issues.find(issue => issue.key === issueKey);
 
   const created = async () => {
     setCreating(false);
@@ -124,27 +152,63 @@ export function AccessPoliciesPage({ host }: { host: PraxisIdentityHost }) {
   };
 
   return <main className="pi-page" lang={i18n.locale} data-product-list-page>
-    <header className="pi-page-header"><div><p className="pi-eyebrow">Praxis Identity</p><h1>{i18n.text("accessTitle")}</h1><p className="pi-page-description">{i18n.text("accessDescription")}</p></div><Button variant="primary" disabled={!mayCreate} onClick={(event) => { createReviewFocus.remember(event.currentTarget); setCreating(true); }} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined}><Plus aria-hidden="true" size={17} />{i18n.text("accessStartReview")}</Button></header>
-    <section className="pi-authority" aria-labelledby="pi-access-authority-title"><ShieldCheck aria-hidden="true" size={19} /><div><h2 id="pi-access-authority-title">{i18n.text("accessAuthorityTitle")}</h2><p>{i18n.text("accessAuthorityBody")}</p></div><span className="pi-read-only">{i18n.text("tenantScoped")}</span></section>
+    <header className="pi-page-header"><PageIntro title={i18n.text("accessTitle")} description={i18n.text("accessDescription")}
+          help={i18n.text("accessAuthorityTitle")} scope={i18n.text("tenantScoped")}>
+          <p>{i18n.text("accessAuthorityBody")}</p>
+        </PageIntro><Button variant="primary" disabled={!mayCreate} onClick={(event) => { createReviewFocus.remember(event.currentTarget); setCreating(true); }} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined}><Plus aria-hidden="true" size={17} />{i18n.text("accessStartReview")}</Button></header>
     {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><Button variant="ghost" aria-label={i18n.text("close")} onClick={() => setNotice(undefined)}>×</Button></div> : null}
 
-    {mayReadReport ? <section className="pi-access-health" aria-label={i18n.text("accessHealth")}>
-      <div className="pi-access-health-heading"><div><span>{i18n.text("accessHealth")}</span><strong>{issues.reduce((total, issue) => total + issue.count, 0)}</strong></div><p>{i18n.text("accessHealthHelp")}</p></div>
-      <div className="pi-access-metrics">{issues.map((issue) => <div key={issue.key}><span>{issue.label}</span><strong>{state === "loading" ? "—" : issue.count}</strong></div>)}</div>
+    {mayReadReport && reportState === "error" && <div className="pi-inline-error" role="alert">
+      {i18n.text("healthUnavailable")} <Button variant="ghost" onClick={() => void load()}>{i18n.text("retry")}</Button>
+    </div>}
+    {mayReadReport && reportState !== "error" ? <section className="pi-access-health" aria-label={i18n.text("accessHealth")}>
+      <div className="pi-access-health-heading"><div><span className="praxis-title"><span>{i18n.text("accessHealth")}</span><praxis-tip label={i18n.text("accessHealth")} text={i18n.text("accessHealthHelp")} /></span><strong>{reportState === "ready" ? issues.reduce((total, issue) => total + issue.entries.length, 0) : "—"}</strong></div></div>
+      <div className="pi-access-metrics">{issues.map((issue) => (
+        <div key={issue.key}>
+          <Button unstyled type="button" disabled={reportState !== "ready"} aria-expanded={issueKey === issue.key}
+            aria-controls={issueKey === issue.key ? "access-breakdown" : undefined}
+            onClick={() => setIssueKey(issueKey === issue.key ? undefined : issue.key)}>
+            <span>{issue.label}</span>
+            <strong>{reportState === "loading" ? "—" : issue.entries.length}</strong>
+            <ChevronDown size={15} aria-hidden="true" />
+          </Button>
+        </div>
+      ))}</div>
+      {selectedIssue && reportState === "ready" && (
+        <section id="access-breakdown" aria-label={selectedIssue.label}>
+          {selectedIssue.entries.length === 0 ? <p>{i18n.text("noIssues")}</p> : <>
+            <p>{selectedIssue.help}</p>
+            <ul tabIndex={0} aria-label={selectedIssue.label}>
+              {selectedIssue.entries.map((entry, index) => (
+                <li key={index}>{typeof entry === "string" ? <code>{entry}</code> : <>
+                  {i18n.text("accessUser")} <code>{entry.userId}</code> · {i18n.text("accessRole")} <code>{entry.roleId}</code>
+                </>}</li>
+              ))}
+            </ul>
+          </>}
+        </section>
+      )}
     </section> : null}
 
-    <section className="pi-workspace" aria-label={i18n.text("accessReviews")} data-product-list-primary>
-      <div className="pi-toolbar pi-access-toolbar"><div className="pi-tabs" role="tablist" aria-label={i18n.text("accessReviewStatus")}>{(["all", "open", "completed"] as const).map((value) => <Button key={value} variant={status === value ? "primary" : "ghost"} role="tab" aria-selected={status === value} onClick={() => setStatus(value)}>{i18n.text(value === "all" ? "all" : value === "open" ? "accessOpen" : "accessCompleted")}</Button>)}</div><span className="pi-current-page">{i18n.text("accessPendingCount", { count: openCount, total: rows.length })}</span><Button variant="ghost" onClick={() => void load()} disabled={state === "loading"}><RefreshCw aria-hidden="true" size={16} />{i18n.text("refresh")}</Button></div>
+    {mayReadReviews || !mayReadReport ? <section className="pi-workspace" aria-label={i18n.text("accessReviews")} data-product-list-primary>
+      <div className="pi-toolbar pi-access-toolbar"><label className="pi-filter">
+        <span>{i18n.text("accessReviewStatus")}</span>
+        <Select value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+          <SelectOption value="all">{i18n.text("all")}</SelectOption>
+          <SelectOption value="open">{i18n.text("accessOpen")}</SelectOption>
+          <SelectOption value="completed">{i18n.text("accessCompleted")}</SelectOption>
+        </Select>
+      </label>{state === "ready" && <span className="pi-current-page">{i18n.text("accessPendingCount", { count: openCount, total: rows.length })}</span>}<Button variant="ghost" onClick={() => void load()} disabled={state === "loading"}><RefreshCw aria-hidden="true" size={16} />{i18n.text("refresh")}</Button></div>
       <div className="pi-table-region" aria-live="polite" aria-busy={state === "loading"}>
         {state === "loading" ? <AccessState title={i18n.text("accessLoading")} /> : null}
         {state === "denied" ? <AccessState kind="error" title={i18n.text("accessForbidden")} body={i18n.text("accessForbiddenBody")} /> : null}
-        {state === "error" ? <AccessState kind="error" title={accessFailure(failure, i18n)} action={<Button onClick={() => void load()}>{i18n.text("retry")}</Button>} /> : null}
+        {state === "error" ? <AccessState kind="error" title={failure && failure.status >= 500 ? i18n.text("reviewsUnavailable") : accessFailure(failure, i18n)} action={<Button onClick={() => void load()}>{i18n.text("retry")}</Button>} /> : null}
         {state === "ready" && rows.length === 0 ? <AccessState title={i18n.text("accessEmptyTitle")} body={i18n.text("accessEmptyBody")} /> : null}
         {state === "ready" && rows.length > 0 ? <><table className="pi-table pi-access-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.item.reviewItemId}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{rows.map((row) => <Button className="pi-mobile-card pi-access-mobile-card" key={row.item.reviewItemId} onClick={() => openReview(row)}><span><strong>{row.item.userId}</strong><Badge tone={priorityTone(row.item.priority)}>{i18n.text(priorityKey(row.item.priority))}</Badge></span><small>{row.item.roleKey} · {i18n.text(riskKey(row.item.riskLevel))}</small><small>{i18n.text("accessDue")}: {formatDate(row.review.dueAt, i18n)}</small></Button>)}</div></> : null}
       </div>
-    </section>
+    </section> : null}
     <CreateReviewDialog open={creating} client={client} i18n={i18n} onClose={() => setCreating(false)} onCreated={created} onCloseAutoFocus={createReviewFocus.restore} />
-    {selected ? <ReviewDrawer key={selected.item.reviewItemId} row={selected} client={client} i18n={i18n} mayDecide={mayDecide} onClose={() => setSelected(undefined)} onDecided={decided} /> : null}
+    {selected ? <ReviewDrawer host={host} key={selected.item.reviewItemId} row={selected} client={client} i18n={i18n} mayDecide={mayDecide} onClose={() => setSelected(undefined)} onDecided={decided} /> : null}
   </main>;
 }
 
@@ -165,8 +229,8 @@ function CreateReviewDialog({ open, client, i18n, onClose, onCreated, onCloseAut
   return <Dialog open={open} onOpenChange={(value) => { if (!value) onClose(); }}>{open ? <DialogContent editor="create" title={i18n.text("accessStartReview")} description={i18n.text("accessStartReviewHelp")} closeLabel={i18n.text("close")} onCloseAutoFocus={onCloseAutoFocus}><form className="pi-form pi-dialog-editor-form" onSubmit={submit}><div className="pi-dialog-scroll" data-product-list-editor-scroll><Field label={i18n.text("accessPeriodStart")} htmlFor="access-period-start"><Input id="access-period-start" type="datetime-local" required value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} /></Field><Field label={i18n.text("accessPeriodEnd")} htmlFor="access-period-end"><Input id="access-period-end" type="datetime-local" required value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} /></Field><Field label={i18n.text("accessDue")} htmlFor="access-due"><Input id="access-due" type="datetime-local" required value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></Field>{error ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{error}</div> : null}</div><div className="pi-dialog-actions" data-product-list-editor-actions><Button data-product-list-editor-cancel type="button" onClick={onClose}>{i18n.text("cancel")}</Button><Button data-product-list-editor-submit type="submit" variant="primary" disabled={busy}>{busy ? i18n.text("accessCreating") : i18n.text("accessCreate")}</Button></div></form></DialogContent> : null}</Dialog>;
 }
 
-function ReviewDrawer({ row, client, i18n, mayDecide, onClose, onDecided }: {
-  row: ReviewRow; client: AccessPolicyClient; i18n: Translator; mayDecide: boolean;
+function ReviewDrawer({ host, row, client, i18n, mayDecide, onClose, onDecided }: {
+  host: PraxisIdentityHost; row: ReviewRow; client: AccessPolicyClient; i18n: Translator; mayDecide: boolean;
   onClose(): void; onDecided(replayed: boolean): Promise<void>;
 }) {
   const [decision, setDecision] = useState<AccessReviewDecision>("keep");
@@ -284,42 +348,50 @@ function ReviewDrawer({ row, client, i18n, mayDecide, onClose, onDecided }: {
   return (
     <Dialog open onOpenChange={(value) => { if (!value && !submitting.current && !pending) onClose(); }}>
       <DialogContent kind="drawer" title={i18n.text("accessReviewItem")} description={`${row.item.userId} · ${row.item.roleKey}`} closeLabel={i18n.text("close")}>
-        <div className="pi-access-facts">
-          <Fact label={i18n.text("accessRisk")} value={i18n.text(riskKey(row.item.riskLevel))} />
-          <Fact label={i18n.text("accessPriority")} value={i18n.text(priorityKey(row.item.priority))} />
-          <Fact label={i18n.text("accessLastUsed")} value={formatDate(row.item.lastUsedAt, i18n)} />
-          <Fact label={i18n.text("accessDue")} value={formatDate(row.review.dueAt, i18n)} />
-        </div>
-        <section className="pi-access-evidence">
-          <h3>{i18n.text("accessEvidence")}</h3>
-          {row.item.priorityReasons.length ? <ul>{row.item.priorityReasons.map((value) => <li key={value}>{value}</li>)}</ul> : <p>{i18n.text("accessNoPriorityReasons")}</p>}
-          <div className="pi-access-permissions">
-            <span>{i18n.text("accessPermissionSummary", { total: row.item.permissionStates.length, abnormal: abnormal.length })}</span>
-            {abnormal.slice(0, 12).map((permission) => <code key={permission.permissionKey}>{permission.permissionKey} · {permission.state}</code>)}
+        <div className="pi-drawer-body pi-access-details">
+          <div className="pi-access-facts">
+            <Fact label={i18n.text("accessRisk")} value={i18n.text(riskKey(row.item.riskLevel))} />
+            <Fact label={i18n.text("accessPriority")} value={i18n.text(priorityKey(row.item.priority))} />
+            <Fact label={i18n.text("accessLastUsed")} value={formatDate(row.item.lastUsedAt, i18n)} />
+            <Fact label={i18n.text("accessDue")} value={formatDate(row.review.dueAt, i18n)} />
           </div>
-        </section>
-        {row.item.status === "pending" && mayDecide ? (
-          <form className="pi-form" onSubmit={save}>
-            <Field label={i18n.text("accessDecision")} htmlFor="access-decision">
-              <Select id="access-decision" value={decision} onChange={(event) => setDecision(event.target.value as AccessReviewDecision)}>
-                <SelectOption value="keep">{i18n.text("accessKeep")}</SelectOption>
-                <SelectOption value="revoke">{i18n.text("accessRevoke")}</SelectOption>
-                <SelectOption value="reduce_scope">{i18n.text("accessReduceScope")}</SelectOption>
-                <SelectOption value="set_expiry">{i18n.text("accessSetExpiry")}</SelectOption>
-              </Select>
-            </Field>
-            {decision === "reduce_scope" ? <Field label={i18n.text("accessReplacementRole")} htmlFor="access-replacement-role"><Input id="access-replacement-role" maxLength={128} value={replacementRoleId} onChange={(event) => setReplacementRoleId(event.target.value)} /></Field> : null}
-            {decision === "set_expiry" ? <Field label={i18n.text("accessExpiry")} htmlFor="access-expiry"><Input id="access-expiry" type="datetime-local" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} /></Field> : null}
-            <Field label={i18n.text("businessReason")} help={i18n.text("accessReasonHelp")} htmlFor="access-reason"><Textarea id="access-reason" maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
-            {error ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{error}</div> : null}
-            <div className="pi-dialog-actions">
-              <Button type="button" onClick={onClose} disabled={busy}>{i18n.text("cancel")}</Button>
-              <Button type="submit" variant={decision === "keep" ? "primary" : "danger"} disabled={invalid || busy}>
-                {i18n.text(busy ? "accessSubmitting" : "accessSubmitDecision")}
-              </Button>
+          <section className="pi-access-evidence">
+            <h3>{i18n.text("accessEvidence")}</h3>
+            {row.item.priorityReasons.length ? <ul>{row.item.priorityReasons.map((value) => <li key={value}>{priorityReason(value, i18n)}</li>)}</ul> : <p>{i18n.text("accessNoPriorityReasons")}</p>}
+            <div className="pi-access-permissions">
+              <span>{i18n.text("accessPermissionSummary", { total: row.item.permissionStates.length, abnormal: abnormal.length })}</span>
+              {abnormal.slice(0, 12).map((permission) => <code key={permission.permissionKey}>{permission.permissionKey} · {permission.state}</code>)}
             </div>
-          </form>
-        ) : <div className="pi-access-readonly"><ShieldCheck aria-hidden="true" size={17} />{i18n.text(row.item.status === "completed" ? "accessAlreadyDecided" : "accessDecisionForbidden")}</div>}
+          </section>
+          {row.item.status === "pending" && mayDecide ? (
+            <form className="pi-form" onSubmit={save}>
+              <Field label={i18n.text("accessDecision")} htmlFor="access-decision">
+                <Select id="access-decision" value={decision} onChange={(event) => setDecision(event.target.value as AccessReviewDecision)}>
+                  <SelectOption value="keep">{i18n.text("accessKeep")}</SelectOption>
+                  <SelectOption value="revoke">{i18n.text("accessRevoke")}</SelectOption>
+                  <SelectOption value="reduce_scope">{i18n.text("accessReduceScope")}</SelectOption>
+                  <SelectOption value="set_expiry">{i18n.text("accessSetExpiry")}</SelectOption>
+                </Select>
+              </Field>
+              {decision === "reduce_scope" ? <Field label={i18n.text("accessReplacementRole")} htmlFor="access-replacement-role"><praxis-choice config={{
+                inputId: "access-replacement-role", label: i18n.text("accessReplacementRole"), value: replacementRoleId,
+                onPick: setReplacementRoleId, custom: !host.hasCapability(rolePermissions.search),
+                load: host.hasCapability(rolePermissions.search) ? async signal => (await roleOptions(roleClient(host), signal))
+                  .filter(role => role.status === "active" && role.assignmentMode === "manual" && role.roleId !== row.item.roleId)
+                  .map(role => ({ value: role.roleId, label: role.label, detail: role.key + " · " + i18n.text(riskKey(role.riskLevel)) })) : undefined,
+              }} /></Field> : null}
+              {decision === "set_expiry" ? <Field label={i18n.text("accessExpiry")} htmlFor="access-expiry"><Input id="access-expiry" type="datetime-local" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} /></Field> : null}
+              <Field label={i18n.text("businessReason")} help={i18n.text("accessReasonHelp")} htmlFor="access-reason"><Textarea id="access-reason" maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
+              {error ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{error}</div> : null}
+              <div className="pi-dialog-actions">
+                <Button type="button" onClick={onClose} disabled={busy}>{i18n.text("cancel")}</Button>
+                <Button type="submit" variant={decision === "keep" ? "primary" : "danger"} disabled={invalid || busy}>
+                  {i18n.text(busy ? "accessSubmitting" : "accessSubmitDecision")}
+                </Button>
+              </div>
+            </form>
+          ) : <div className="pi-access-readonly"><ShieldCheck aria-hidden="true" size={17} />{i18n.text(row.item.status === "completed" ? "accessAlreadyDecided" : "accessDecisionForbidden")}</div>}
+        </div>
         <AlertDialog open={pending !== undefined} onOpenChange={(value) => { if (!value && !submitting.current) closeConfirmation(); }}>
           {pending ? (
             <AlertDialogContent title={i18n.text("accessConfirmDecision")}
@@ -363,7 +435,16 @@ function formatDate(value: number | undefined, i18n: Translator): string { retur
 function riskTone(value: AccessReviewItem["riskLevel"]): "neutral" | "warning" | "danger" { return value === "privileged" ? "danger" : value === "elevated" ? "warning" : "neutral"; }
 function priorityTone(value: AccessReviewItem["priority"]): "neutral" | "warning" | "danger" { return value === "critical" ? "danger" : value === "high" ? "warning" : "neutral"; }
 function riskKey(value: AccessReviewItem["riskLevel"]): "riskNormal" | "riskElevated" | "riskPrivileged" { return ({ normal: "riskNormal", elevated: "riskElevated", privileged: "riskPrivileged" } as const)[value]; }
-function priorityKey(value: AccessReviewItem["priority"]): "accessPriorityLow" | "accessPriorityMedium" | "accessPriorityHigh" | "accessPriorityCritical" { return ({ low: "accessPriorityLow", medium: "accessPriorityMedium", high: "accessPriorityHigh", critical: "accessPriorityCritical" } as const)[value]; }
+function priorityReason(value: string, i18n: Translator): string {
+  switch (value) {
+    case "privileged": return i18n.text("accessReasonPrivileged");
+    case "elevated": return i18n.text("accessReasonElevated");
+    case "long_unused": return i18n.text("accessReasonUnused");
+    case "never_used": return i18n.text("accessReasonNeverUsed");
+    default: return value;
+  }
+}
+function priorityKey(value: AccessReviewItem["priority"]): "accessPriorityNormal" | "accessPriorityHigh" | "accessPriorityCritical" { return ({ normal: "accessPriorityNormal", high: "accessPriorityHigh", critical: "accessPriorityCritical" } as const)[value]; }
 function accessFailure(error: ApiFailure | undefined, i18n: Translator): string {
   if (!error) return i18n.text("accessGenericError");
   switch (error.code) {

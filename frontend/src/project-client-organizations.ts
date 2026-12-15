@@ -79,11 +79,13 @@ export function organizationClient(host: PraxisIdentityHost) {
     async listActiveOptions(signal?: AbortSignal): Promise<OrganizationUnit[]> {
       const items: OrganizationUnit[] = [];
       let afterId: string | undefined;
+      const seen = new Set<string>();
       do {
         const page = await list({ ...(afterId ? { afterId } : {}), pageSize: 200, status: "active" }, signal);
         items.push(...page.items);
         if (!page.hasNext) return items.sort((left, right) => left.path.localeCompare(right.path));
-        if (!page.nextId || items.length >= 2_000) throw new ApiFailure(413, "organization_options_exceeded");
+        if (!page.nextId || seen.has(page.nextId)) throw new ApiFailure(502, "invalid_response");
+        seen.add(page.nextId);
         afterId = page.nextId;
       } while (!signal?.aborted);
       throw new DOMException("The operation was aborted", "AbortError");

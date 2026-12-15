@@ -1,6 +1,6 @@
 {
   "name": "@domainry/praxis-identity-frontend",
-  "version": "0.10.14",
+  "version": "0.10.29",
   "private": true,
   "type": "module",
   "scripts": {

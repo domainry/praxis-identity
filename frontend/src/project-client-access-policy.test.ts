@@ -15,6 +15,8 @@ describe("Access Policy browser boundary", () => {
     const report = { orphan_permissions: [], roles_without_members: [], expired_entitlements: [], unbound_assignments: [], authorization_drift: [] };
     assert.deepEqual(parseReport(report).orphanPermissions, []);
     assert.throws(() => parseReport({ ...report, tenant_id: "other-tenant" }), /invalid_response/);
+    assert.equal(parseReviewItem({ ...reviewItem, risk_level: "normal", priority: "normal", priority_reasons: [] }).priority, "normal");
+    assert.throws(() => parseReviewItem({ ...reviewItem, priority: "unexpected" }), /invalid_response/);
     assert.equal(parseReviewItem(reviewItem).reviewItemId, "item-1");
     assert.throws(() => parseReviewItem({ ...reviewItem, request_fingerprint: "secret" }), /invalid_response/);
     assert.throws(() => parseReviewItem({ ...reviewItem, status: "completed", decision: "revoke" }), /invalid_response/);

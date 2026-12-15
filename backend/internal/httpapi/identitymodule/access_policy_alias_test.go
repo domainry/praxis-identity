@@ -97,7 +97,7 @@ func TestAccessPolicyManagementAliasProjectsReviewWithoutTenantOrInternalReceipt
 			t.Fatalf("forwarded request=%s?%s", request.URL.Path, request.URL.RawQuery)
 		}
 		response.Header().Set("Content-Type", "application/json")
-		_, _ = response.Write([]byte(`{"items":[{"id":9,"review_id":"review-1","tenant_id":"tenant-secret","period_start":"2026-12-01T00:00:00Z","period_end":"2026-12-08T00:00:00Z","due_at":"2026-12-15T00:00:00Z","status":"open","created_by":"admin-secret","created_at":"2026-12-08T00:00:00Z","updated_at":"2026-12-08T00:00:00Z","items":[{"id":7,"review_item_id":"item-1","review_id":"review-1","user_id":"user-1","role_id":"role-1","role_key":"admin","risk_level":"privileged","priority":"critical","priority_reasons":["privileged_role"],"permission_states":[{"permission_key":"identity.users.update","state":"active","definition_status":"active","enabled":true,"source_owner":"domainry-identity"}],"status":"pending","version":1,"created_at":"2026-12-08T00:00:00Z","updated_at":"2026-12-08T00:00:00Z"}]}],"total":1}`))
+		_, _ = response.Write([]byte(`{"items":[{"id":9,"review_id":"review-1","tenant_id":"tenant-secret","period_start":"2026-12-01T00:00:00Z","period_end":"2026-12-08T00:00:00Z","due_at":"2026-12-15T00:00:00Z","status":"open","created_by":"admin-secret","created_at":"2026-12-08T00:00:00Z","updated_at":"2026-12-08T00:00:00Z","items":[{"id":7,"review_item_id":"item-1","review_id":"review-1","user_id":"user-1","role_id":"role-1","role_key":"developer","risk_level":"normal","priority":"normal","priority_reasons":[],"permission_states":[{"permission_key":"identity.users.update","state":"active","definition_status":"active","enabled":true,"source_owner":"domainry-identity"}],"status":"pending","version":1,"created_at":"2026-12-08T00:00:00Z","updated_at":"2026-12-08T00:00:00Z"}]}],"total":1}`))
 	}), nil)
 	request := httptest.NewRequest(http.MethodGet, AccessPolicyManagementBasePath+"/reviews?status=open", nil)
 	response := httptest.NewRecorder()
@@ -106,6 +106,9 @@ func TestAccessPolicyManagementAliasProjectsReviewWithoutTenantOrInternalReceipt
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
 	body := response.Body.String()
+	if !strings.Contains(body, `"priority":"normal"`) {
+		t.Fatalf("ordinary assignment missing from review: %s", body)
+	}
 	for _, forbidden := range []string{"tenant-secret", "admin-secret", `\"id\":9`, `\"id\":7`} {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("response leaked %q: %s", forbidden, body)

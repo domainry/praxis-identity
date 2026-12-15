@@ -1,3 +1,4 @@
+import { provideChoices } from "./choices";
 import { createRoot } from "react-dom/client";
 import React from "react";
 import styles from "./styles.css?inline";
@@ -18,7 +19,7 @@ let mountCount = 0;
 
 type SourceModuleMount = (container: HTMLElement, host: PraxisIdentityHost) => MountedPraxisIdentityModule;
 
-type SourceModuleRegistration = {
+type SourceModuleRegistration = { provideChoices: typeof provideChoices;
   moduleKey: string;
   ownerService: string;
   version: string;
@@ -102,7 +103,7 @@ function ensureStyles(): void {
 
 declare const __PRAXIS_IDENTITY_MODULE_VERSION__: string;
 
-window.__PRAXIS_CONSOLE_SOURCE_MODULE_REGISTRY_V1__?.register({
+window.__PRAXIS_CONSOLE_SOURCE_MODULE_REGISTRY_V1__?.register({ provideChoices,
   moduleKey: "praxis-identity",
   ownerService: "praxis-identity",
   version: __PRAXIS_IDENTITY_MODULE_VERSION__,

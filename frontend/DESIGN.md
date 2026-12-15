@@ -34,7 +34,7 @@ Action 蓝只用于主动作、链接、选中和焦点；状态色必须同时�
 ## Layout and responsiveness
 
 - 模块只渲染 Shell 内容区，不复制左侧导航或顶栏；默认最大宽度 1540px，内容 gutter 28px。
-- 管理页唯一工作面是 `Header → Context strip → Toolbar → Table/List → Drawer`。
+- 管理页依次展示标题与主要操作、筛选工具栏、表格或列表。范围说明由标题旁的帮助按钮展开，提交风险仍在确认步骤提示。窄屏按字段排布，服务端搜索应提供提交和清空操作。长表使用有界滚动和固定表头，短表与空状态按内容收缩。
 - 桌面 Drawer 420–480px；`<900px` 时表格字段化、Drawer 全高、Toolbar 重排；不缩小桌面表格。
 - 模块从 Shell 读取 Locale 与受限 Fetch Broker，不读取 Cookie、LocalStorage、Refresh Token、Service Token 或 Runtime Principal。
 

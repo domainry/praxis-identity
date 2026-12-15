@@ -1,7 +1,8 @@
+import { PageIntro } from "./components/PageIntro";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { AlertTriangle, CheckCircle2, Fingerprint, Laptop, MoreHorizontal, Plus, RefreshCw, ShieldCheck, ShieldX } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Laptop, Plus, RefreshCw, ShieldCheck, ShieldX } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, Badge, Button, Dialog, DialogContent } from "./components/ui";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, Badge, Button, Dialog, DialogContent, RowActions, type RowAction } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 import { ApiFailure, trustedDeviceClient, trustedDevicePermissions, type TrustedDevice } from "./project-client";
@@ -117,25 +118,45 @@ export function TrustedDevicesPage({ host }: { host: PraxisIdentityHost }) {
     { accessorKey: "keyFingerprint", header: i18n.text("fingerprint"), cell: ({ getValue }) => <code className="pi-code pi-device-fingerprint">{compact(String(getValue()))}</code> },
     { accessorKey: "trustedAtMillis", header: i18n.text("trustedSince"), cell: ({ getValue }) => i18n.date(Number(getValue())) },
     { accessorKey: "status", header: i18n.text("status"), cell: ({ row }) => <Badge tone={row.original.status === "trusted" ? "success" : "danger"}>{i18n.text(row.original.status === "trusted" ? "trustedStatus" : "revoked")}</Badge> },
-    { id: "actions", header: () => <span className="pi-sr-only">{i18n.text("actions")}</span>, cell: ({ row }) => <Button variant="ghost" onClick={() => openDevice(row.original)} aria-label={`${i18n.text("trustedDetails")}: ${row.original.platform}`}><MoreHorizontal size={17} />{i18n.text("details")}</Button> },
-  ], [i18n, localDeviceIds, openDevice]);
+    {
+      id: "actions",
+      header: i18n.text("actions"),
+      cell: ({ row }) => {
+        const device = row.original;
+        const actions: RowAction[] = [
+        ];
+        if (device.status === "trusted" && mayRevoke) {
+          actions.push({
+            key: "revoke",
+            label: i18n.text("rowActionRevoke"),
+            danger: true,
+            disabled: busy,
+            onSelect: () => setRevokeTarget(device),
+          });
+        }
+        return <RowActions actions={actions} moreLabel={i18n.text("moreActions")} />;
+      },
+    },
+  ], [busy, i18n, localDeviceIds, mayRevoke, openDevice]);
   const table = useReactTable({ data: devices, columns, getCoreRowModel: getCoreRowModel() });
 
   return <main className="pi-page pi-trusted-page" lang={i18n.locale}>
-    <header className="pi-page-header"><div><p className="pi-eyebrow">Praxis Identity</p><h1>{i18n.text("trustedDevicesTitle")}</h1><p className="pi-page-description">{i18n.text("trustedDevicesDescription")}</p></div><Button variant="primary" disabled={!mayRegister || currentBrowserRegistered || busy} title={!mayRegister ? i18n.text("permissionDeniedAction") : currentBrowserRegistered ? i18n.text("trustedAlreadyRegistered") : undefined} onClick={() => setRegisterOpen(true)}><Plus size={17} />{i18n.text("trustedRegisterBrowser")}</Button></header>
-    <section className="pi-authority" aria-labelledby="trusted-authority"><ShieldCheck size={19} /><div><h2 id="trusted-authority">{i18n.text("trustedAuthorityTitle")}</h2><p>{i18n.text("trustedAuthorityBody")}</p></div><span className="pi-read-only"><Fingerprint size={14} />{i18n.text("trustedPrivateKeyLocal")}</span></section>
+    <header className="pi-page-header"><PageIntro title={i18n.text("trustedDevicesTitle")} description={i18n.text("trustedDevicesDescription")}
+          help={i18n.text("trustedAuthorityTitle")} scope={i18n.text("trustedPrivateKeyLocal")}>
+          <p>{i18n.text("trustedAuthorityBody")}</p>
+        </PageIntro><Button variant="primary" disabled={!mayRegister || currentBrowserRegistered || busy} title={!mayRegister ? i18n.text("permissionDeniedAction") : currentBrowserRegistered ? i18n.text("trustedAlreadyRegistered") : undefined} onClick={() => setRegisterOpen(true)}><Plus size={17} />{i18n.text("trustedRegisterBrowser")}</Button></header>
     {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 size={18} /><span>{notice}</span><Button variant="ghost" aria-label={i18n.text("close")} onClick={() => setNotice(undefined)}>×</Button></div> : null}
     {localFailure ? <div className="pi-inline-error" role="alert"><AlertTriangle size={17} />{i18n.text("trustedLocalStoreError")}</div> : null}
     {failure && loadState === "ready" ? <div className="pi-inline-error" role="alert"><AlertTriangle size={17} />{trustedFailure(failure, i18n)}</div> : null}
-    <section className="pi-device-summary" aria-label={i18n.text("trustedSummary")}><div><span>{i18n.text("trustedActiveCount")}</span><strong>{trustedCount}</strong></div><div><span>{i18n.text("trustedRevokedCount")}</span><strong>{devices.length - trustedCount}</strong></div><div><span>{i18n.text("trustedCurrentBrowser")}</span><strong>{currentBrowserRegistered ? i18n.text("yes") : i18n.text("no")}</strong></div></section>
+    {loadState === "ready" && <section className="pi-device-summary" aria-label={i18n.text("trustedSummary")}><div><span>{i18n.text("trustedActiveCount")}</span><strong>{trustedCount}</strong></div><div><span>{i18n.text("trustedRevokedCount")}</span><strong>{devices.length - trustedCount}</strong></div><div><span>{i18n.text("trustedCurrentBrowser")}</span><strong>{currentBrowserRegistered ? i18n.text("yes") : i18n.text("no")}</strong></div></section>}
     <section className="pi-workspace" aria-label={i18n.text("trustedDevicesTitle")}>
-      <div className="pi-toolbar"><span className="pi-current-page">{i18n.text("trustedDeviceCount", { count: devices.length })}</span><Button variant="ghost" onClick={() => void load()} disabled={loadState === "loading"}><RefreshCw size={16} />{i18n.text("refresh")}</Button></div>
+      <div className="pi-toolbar">{loadState === "ready" && <span className="pi-current-page">{i18n.text("trustedDeviceCount", { count: devices.length })}</span>}<Button variant="ghost" onClick={() => void load()} disabled={loadState === "loading"}><RefreshCw size={16} />{i18n.text("refresh")}</Button></div>
       <div className="pi-table-region" aria-live="polite" aria-busy={loadState === "loading"}>
         {loadState === "loading" ? <DeviceState title={i18n.text("trustedLoading")} /> : null}
         {loadState === "denied" ? <DeviceState tone="error" title={i18n.text("trustedForbidden")} body={i18n.text("trustedForbiddenBody")} /> : null}
         {loadState === "error" ? <DeviceState tone="error" title={trustedFailure(failure, i18n)} action={<Button onClick={() => void load()}>{i18n.text("retry")}</Button>} /> : null}
         {loadState === "ready" && devices.length === 0 ? <DeviceState title={i18n.text("trustedEmptyTitle")} body={i18n.text("trustedEmptyBody")} action={mayRegister ? <Button variant="primary" onClick={() => setRegisterOpen(true)}>{i18n.text("trustedRegisterBrowser")}</Button> : undefined} /> : null}
-        {loadState === "ready" && devices.length > 0 ? <><table className="pi-table pi-device-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.deviceId}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{devices.map((device) => <Button className="pi-mobile-card pi-device-mobile-card" key={device.deviceId} onClick={() => setSelected(device)}><span><strong>{device.platform}</strong><Badge tone={device.status === "trusted" ? "success" : "danger"}>{i18n.text(device.status === "trusted" ? "trustedStatus" : "revoked")}</Badge></span><small>{compact(device.keyFingerprint)}</small>{localDeviceIds.has(device.deviceId) ? <small>{i18n.text("trustedThisBrowser")}</small> : null}</Button>)}</div></> : null}
+        {loadState === "ready" && devices.length > 0 ? <><table className="pi-table pi-device-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.deviceId} tabIndex={0} onClick={() => setSelected((current) => (current?.deviceId === row.original.deviceId ? undefined : row.original))} onKeyDown={(event) => { if (event.key === "Enter") setSelected((current) => (current?.deviceId === row.original.deviceId ? undefined : row.original)); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{devices.map((device) => <Button className="pi-mobile-card pi-device-mobile-card" key={device.deviceId} onClick={() => setSelected(device)}><span><strong>{device.platform}</strong><Badge tone={device.status === "trusted" ? "success" : "danger"}>{i18n.text(device.status === "trusted" ? "trustedStatus" : "revoked")}</Badge></span><small>{compact(device.keyFingerprint)}</small>{localDeviceIds.has(device.deviceId) ? <small>{i18n.text("trustedThisBrowser")}</small> : null}</Button>)}</div></> : null}
       </div>
     </section>
     <RegisterDeviceDialog open={registerOpen} busy={busy} platform={browserPlatform()} i18n={i18n} onClose={() => setRegisterOpen(false)} onRegister={register} />
@@ -150,7 +171,7 @@ function RegisterDeviceDialog({ open, busy, platform, i18n, onClose, onRegister 
 
 function DeviceDrawer({ device, isLocal, mayRevoke, busy, i18n, onClose, onRevoke }: { device?: TrustedDevice; isLocal: boolean; mayRevoke: boolean; busy: boolean; i18n: Translator; onClose(): void; onRevoke(device: TrustedDevice): void }) {
   if (!device) return <Dialog open={false}><></></Dialog>;
-  return <Dialog open onOpenChange={(value) => { if (!value) onClose(); }}><DialogContent kind="drawer" title={i18n.text("trustedDetails")} description={device.platform} closeLabel={i18n.text("close")}><div className="pi-detail-grid"><Detail label={i18n.text("trustedDeviceId")} value={device.deviceId} code /><Detail label={i18n.text("status")} value={i18n.text(device.status === "trusted" ? "trustedStatus" : "revoked")} /><Detail label={i18n.text("fingerprint")} value={device.keyFingerprint} code /><Detail label={i18n.text("authorizationRevision")} value={device.authorizationRevision} code /><Detail label={i18n.text("created")} value={i18n.date(device.createdAtMillis)} /><Detail label={i18n.text("trustedSince")} value={i18n.date(device.trustedAtMillis)} />{device.revokedAtMillis ? <Detail label={i18n.text("trustedRevokedAt")} value={i18n.date(device.revokedAtMillis)} /> : null}<Detail label={i18n.text("trustedBrowser")} value={isLocal ? i18n.text("trustedThisBrowser") : i18n.text("trustedRemoteDevice")} /></div><div className="pi-device-boundary"><ShieldCheck size={18} /><p>{i18n.text("trustedDrawerBoundary")}</p></div>{device.status === "trusted" ? <div className="pi-drawer-actions"><Button variant="danger" disabled={!mayRevoke || busy} title={!mayRevoke ? i18n.text("permissionDeniedAction") : undefined} onClick={() => onRevoke(device)}><ShieldX size={16} />{i18n.text("trustedRevoke")}</Button></div> : null}</DialogContent></Dialog>;
+  return <Dialog open onOpenChange={(value) => { if (!value) onClose(); }}><DialogContent kind="drawer" title={i18n.text("trustedDetails")} description={device.platform} closeLabel={i18n.text("close")}><div className="pi-drawer-body"><div className="pi-detail-grid"><Detail label={i18n.text("trustedDeviceId")} value={device.deviceId} code /><Detail label={i18n.text("status")} value={i18n.text(device.status === "trusted" ? "trustedStatus" : "revoked")} /><Detail label={i18n.text("fingerprint")} value={device.keyFingerprint} code /><Detail label={i18n.text("authorizationRevision")} value={device.authorizationRevision} code /><Detail label={i18n.text("created")} value={i18n.date(device.createdAtMillis)} /><Detail label={i18n.text("trustedSince")} value={i18n.date(device.trustedAtMillis)} />{device.revokedAtMillis ? <Detail label={i18n.text("trustedRevokedAt")} value={i18n.date(device.revokedAtMillis)} /> : null}<Detail label={i18n.text("trustedBrowser")} value={isLocal ? i18n.text("trustedThisBrowser") : i18n.text("trustedRemoteDevice")} /></div><div className="pi-device-boundary"><ShieldCheck size={18} /><p>{i18n.text("trustedDrawerBoundary")}</p></div></div>{device.status === "trusted" ? <div className="pi-drawer-actions"><Button variant="danger" disabled={!mayRevoke || busy} title={!mayRevoke ? i18n.text("permissionDeniedAction") : undefined} onClick={() => onRevoke(device)}><ShieldX size={16} />{i18n.text("trustedRevoke")}</Button></div> : null}</DialogContent></Dialog>;
 }
 
 function Detail({ label, value, code = false }: { label: string; value: string; code?: boolean }) { return <div><span>{label}</span>{code ? <code>{value}</code> : <strong>{value}</strong>}</div>; }

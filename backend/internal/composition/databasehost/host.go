@@ -18,7 +18,6 @@ import (
 	ormpostgres "github.com/domainry/domainry-orm/postgres"
 	ormsqlite "github.com/domainry/domainry-orm/sqlite"
 	mysqldriver "github.com/go-sql-driver/mysql"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
 
@@ -74,7 +73,7 @@ func Open(ctx context.Context, config Config) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	database, err := sql.Open(sqlDriver, dsn)
+	database, err := openDatabase(sqlDriver, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open %s database", config.Driver)
 	}

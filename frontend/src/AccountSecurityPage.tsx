@@ -1,17 +1,5 @@
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Copy,
-  Fingerprint,
-  KeyRound,
-  Lock,
-  Plus,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  ShieldOff,
-  Trash2,
-} from "lucide-react";
+import { PageIntro } from "./components/PageIntro";
+import { AlertTriangle, CheckCircle2, Copy, Fingerprint, KeyRound, Lock, Plus, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import React, { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, Badge, Button, Dialog, DialogContent, Field, Input } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
@@ -310,27 +298,15 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
   return (
     <main className="pi-page pi-account-security-page" lang={i18n.locale}>
       <header className="pi-page-header">
-        <div>
-          <p className="pi-eyebrow">Praxis Identity</p>
-          <h1>{i18n.text("accountSecurityTitle")}</h1>
-          <p className="pi-page-description">{i18n.text("accountSecurityDescription")}</p>
-        </div>
+        <PageIntro title={i18n.text("accountSecurityTitle")} description={i18n.text("accountSecurityDescription")}
+          help={i18n.text("accountSecurityAuthorityTitle")} scope={i18n.text("accountSecurityCurrentUser")}>
+          <p>{i18n.text("accountSecurityAuthorityBody")}</p>
+        </PageIntro>
         <Button variant="ghost" disabled={anyLoading || busy || passkeyBusy} onClick={() => void loadAll()}>
           <RefreshCw size={16} />
           {i18n.text("refresh")}
         </Button>
       </header>
-      <section className="pi-authority" aria-labelledby="account-security-authority">
-        <ShieldCheck size={19} />
-        <div>
-          <h2 id="account-security-authority">{i18n.text("accountSecurityAuthorityTitle")}</h2>
-          <p>{i18n.text("accountSecurityAuthorityBody")}</p>
-        </div>
-        <span className="pi-read-only">
-          <KeyRound size={14} />
-          {i18n.text("accountSecurityCurrentUser")}
-        </span>
-      </section>
       {notice ? (
         <div className="pi-notice pi-notice--success" role="status">
           <CheckCircle2 size={18} />
@@ -363,9 +339,9 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
                 <span className={status.enabled ? "is-enabled" : "is-disabled"} aria-hidden="true">
                   {status.enabled ? <ShieldCheck size={26} /> : <ShieldOff size={26} />}
                 </span>
-                <div>
+                <div className="praxis-title">
                   <h2>{i18n.text(status.enabled ? "accountSecurityEnabled" : "accountSecurityDisabled")}</h2>
-                  <p>{i18n.text(status.enabled ? "accountSecurityEnabledBody" : "accountSecurityDisabledBody")}</p>
+                  <praxis-tip label={i18n.text(status.enabled ? "accountSecurityEnabled" : "accountSecurityDisabled")} text={i18n.text(status.enabled ? "accountSecurityEnabledBody" : "accountSecurityDisabledBody")} />
                 </div>
                 <Badge tone={status.enabled ? "success" : "warning"}>
                   {i18n.text(status.enabled ? "accountSecurityProtected" : "accountSecuritySetupRequired")}
@@ -423,9 +399,9 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
             <span className={activePasskeyCount > 0 ? "is-enabled" : "is-neutral"} aria-hidden="true">
               <Fingerprint size={26} />
             </span>
-            <div>
+            <div className="praxis-title">
               <h2 id="account-security-passkeys-heading">{i18n.text("accountSecurityPasskeysTitle")}</h2>
-              <p>{i18n.text("accountSecurityPasskeysDescription")}</p>
+              <praxis-tip label={i18n.text("accountSecurityPasskeysTitle")} text={i18n.text("accountSecurityPasskeysDescription")} />
             </div>
             <div className="pi-account-security-header-controls">
               {!webAuthnAvailable ? (
@@ -585,9 +561,9 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
             <span className="is-disabled" aria-hidden="true">
               <ShieldAlert size={26} />
             </span>
-            <div>
+            <div className="praxis-title">
               <h2 id="account-security-break-glass-heading">{i18n.text("accountSecurityBreakGlassTitle")}</h2>
-              <p>{i18n.text("accountSecurityBreakGlassDescription")}</p>
+              <praxis-tip label={i18n.text("accountSecurityBreakGlassTitle")} text={i18n.text("accountSecurityBreakGlassDescription")} />
             </div>
             <Badge tone="warning">{i18n.text("accountSecurityBreakGlassBadgeEnforced")}</Badge>
           </div>
@@ -655,11 +631,11 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
                   compact
                 />
               ) : (
-                <div className="pi-account-security-table-wrap">
+                <div className="pi-account-security-table-wrap" data-praxis-records>
                   <div className="pi-account-security-subhead">
                     <h3>{i18n.text("accountSecurityBreakGlassRecentEvents")}</h3>
                   </div>
-                  <table className="pi-table pi-account-security-table">
+                  <table className="pi-table pi-account-security-table pi-audit-events">
                     <thead>
                       <tr>
                         <th>{i18n.text("accountSecurityBreakGlassColEvent")}</th>
@@ -672,22 +648,22 @@ export function AccountSecurityPage({ host }: { host: PraxisIdentityHost }) {
                     <tbody>
                       {recentBreakGlassEvents.map((ev) => (
                         <tr key={ev.eventId}>
-                          <td>
+                          <td data-label={i18n.text("accountSecurityBreakGlassColEvent")}>
                             <div className="pi-account-security-cell-stack">
                               <code className="pi-code">{ev.eventType}</code>
                               <small>{ev.action}</small>
                             </div>
                           </td>
-                          <td>
+                          <td data-label={i18n.text("accountSecurityBreakGlassColAccount")}>
                             {ev.accountId ? <code className="pi-code">{ev.accountId}</code> : <span>{i18n.text("accountSecurityBreakGlassNoAccount")}</span>}
                           </td>
-                          <td>
+                          <td data-label={i18n.text("accountSecurityBreakGlassColOutcome")}>
                             <Badge tone={ev.outcome === "succeeded" ? "success" : "danger"}>{breakGlassOutcomeLabel(ev.outcome, i18n)}</Badge>
                           </td>
-                          <td>
+                          <td data-label={i18n.text("accountSecurityBreakGlassColSeverity")}>
                             <Badge tone={severityTone(ev.severity)}>{breakGlassSeverityLabel(ev.severity, i18n)}</Badge>
                           </td>
-                          <td className="pi-date">{i18n.date(Date.parse(ev.occurredAt))}</td>
+                          <td data-label={i18n.text("accountSecurityBreakGlassColTime")} className="pi-date">{i18n.date(Date.parse(ev.occurredAt))}</td>
                         </tr>
                       ))}
                     </tbody>

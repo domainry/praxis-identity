@@ -69,9 +69,10 @@ export function resourceDelegationClient(host: PraxisIdentityHost) {
     return { state: value.state, expiresAt: value.expires_at_ms };
   }
   return {
-    async list(after?: string): Promise<ResourceDelegationPage> {
+    async list(after?: string, limit = 50): Promise<ResourceDelegationPage> {
       if (after !== undefined && !cursor.test(after)) throw new ApiFailure(400, "invalid_request");
-      const query = new URLSearchParams({ limit: "50" });
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ApiFailure(400, "invalid_request");
+      const query = new URLSearchParams({ limit: String(limit) });
       if (after) query.set("after", after);
       const response = await host.request({
         audience: identityAudience,
@@ -128,7 +129,7 @@ export type ResourceDelegationProjectClient = ReturnType<typeof resourceDelegati
 
 export function parseResourceDelegationPage(value: unknown): ResourceDelegationPage {
   if (!isRecord(value) || !(exactKeys(value, ["items"]) || exactKeys(value, ["items", "next_cursor"])) ||
-      !Array.isArray(value.items) || value.items.length > 50 ||
+      !Array.isArray(value.items) || value.items.length > 100 ||
       (value.next_cursor !== undefined && (typeof value.next_cursor !== "string" || !cursor.test(value.next_cursor)))) invalidResponse();
   return {
     items: value.items.map(parseResourceDelegation),

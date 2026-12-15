@@ -160,10 +160,10 @@ func validateDescriptor(value descriptor, asset []byte) error {
 		len(value.Routes[9].RequiredCapabilities) != 0 || len(value.Navigation) != 10 ||
 		value.Navigation[0].Group != "identity" || value.Navigation[0].Key != "workload-keys" ||
 		value.Navigation[0].Route != "/identity/workload-keys" || value.Navigation[0].Icon != "key-round" ||
-		!exactLabels(value.Navigation[0].Labels, map[string]string{"en-US": "Workload keys", "zh-CN": "工作负载密钥", "ja-JP": "ワークロードキー"}) ||
+		!exactLabels(value.Navigation[0].Labels, map[string]string{"en-US": "Workload keys", "zh-CN": "服务签名密钥", "ja-JP": "ワークロードキー"}) ||
 		!exactStrings(value.Navigation[0].RequiredCapabilities, readCapability) || value.Navigation[1].Group != "identity" ||
 		value.Navigation[1].Key != "organizations" || value.Navigation[1].Route != "/organizations" || value.Navigation[1].Icon != "network" ||
-		!exactLabels(value.Navigation[1].Labels, map[string]string{"en-US": "Organizations", "zh-CN": "组织管理", "ja-JP": "組織管理"}) ||
+		!exactLabels(value.Navigation[1].Labels, map[string]string{"en-US": "Organizations", "zh-CN": "组织架构", "ja-JP": "組織管理"}) ||
 		!exactStrings(value.Navigation[1].RequiredCapabilities, organizationReadCapability) || value.Navigation[2].Group != "identity" ||
 		value.Navigation[2].Key != "members" || value.Navigation[2].Route != "/members" || value.Navigation[2].Icon != "users" ||
 		!exactLabels(value.Navigation[2].Labels, map[string]string{"en-US": "Members", "zh-CN": "成员管理", "ja-JP": "メンバー管理"}) ||
@@ -178,13 +178,13 @@ func validateDescriptor(value descriptor, asset []byte) error {
 		!exactLabels(value.Navigation[5].Labels, map[string]string{"en-US": "Single sign-on", "zh-CN": "单点登录", "ja-JP": "シングルサインオン"}) ||
 		!exactStrings(value.Navigation[5].RequiredCapabilities, ssoReadCapability) || value.Navigation[6].Group != "security" ||
 		value.Navigation[6].Key != "access-policies" || value.Navigation[6].Route != "/access-policies" || value.Navigation[6].Icon != "lock-keyhole" ||
-		!exactLabels(value.Navigation[6].Labels, map[string]string{"en-US": "Access governance", "zh-CN": "访问治理", "ja-JP": "アクセスガバナンス"}) ||
+		!exactLabels(value.Navigation[6].Labels, map[string]string{"en-US": "Access governance", "zh-CN": "权限检查与评审", "ja-JP": "アクセスガバナンス"}) ||
 		!exactStrings(value.Navigation[6].RequiredCapabilities, accessPolicyReadCapability) || value.Navigation[7].Group != "security" ||
 		value.Navigation[7].Key != "trusted-devices" || value.Navigation[7].Route != "/identity/trusted-devices" || value.Navigation[7].Icon != "laptop-key" ||
 		!exactLabels(value.Navigation[7].Labels, map[string]string{"en-US": "Trusted devices", "zh-CN": "可信设备", "ja-JP": "信頼済みデバイス"}) ||
 		!exactStrings(value.Navigation[7].RequiredCapabilities, trustedDeviceReadCapability) || value.Navigation[8].Group != "security" ||
 		value.Navigation[8].Key != "resource-delegations" || value.Navigation[8].Route != "/identity/resource-delegations" || value.Navigation[8].Icon != "workflow" ||
-		!exactLabels(value.Navigation[8].Labels, map[string]string{"en-US": "Resource delegations", "zh-CN": "资源委托", "ja-JP": "リソース委任"}) ||
+		!exactLabels(value.Navigation[8].Labels, map[string]string{"en-US": "Resource delegations", "zh-CN": "工作区授权", "ja-JP": "リソース委任"}) ||
 		!exactStrings(value.Navigation[8].RequiredCapabilities, delegationReadCapability) || value.Navigation[9].Group != "security" ||
 		value.Navigation[9].Key != "account-security" || value.Navigation[9].Route != "/identity/account-security" || value.Navigation[9].Icon != "shield-check" ||
 		!exactLabels(value.Navigation[9].Labels, map[string]string{"en-US": "Account security", "zh-CN": "账号安全", "ja-JP": "アカウントセキュリティ"}) ||

@@ -105,7 +105,7 @@ const descriptor = {
       icon: "key-round",
       labels: {
         "en-US": "Workload keys",
-        "zh-CN": "工作负载密钥",
+        "zh-CN": "服务签名密钥",
         "ja-JP": "ワークロードキー"
       },
       required_capabilities: ["praxis_service_workload_key.read"]
@@ -117,7 +117,7 @@ const descriptor = {
       icon: "network",
       labels: {
         "en-US": "Organizations",
-        "zh-CN": "组织管理",
+        "zh-CN": "组织架构",
         "ja-JP": "組織管理"
       },
       required_capabilities: ["identity.organization_units.list"]
@@ -177,7 +177,7 @@ const descriptor = {
       icon: "lock-keyhole",
       labels: {
         "en-US": "Access governance",
-        "zh-CN": "访问治理",
+        "zh-CN": "权限检查与评审",
         "ja-JP": "アクセスガバナンス"
       },
       required_capabilities: ["identity.access_reviews.list"]
@@ -201,7 +201,7 @@ const descriptor = {
       icon: "workflow",
       labels: {
         "en-US": "Resource delegations",
-        "zh-CN": "资源委托",
+        "zh-CN": "工作区授权",
         "ja-JP": "リソース委任"
       },
       required_capabilities: ["praxis_resource_delegation.read"]

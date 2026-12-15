@@ -1,8 +1,11 @@
+import { actorChoices } from "./choices";
+import { serviceAccountPermissions } from "./project-client";
+import { PageIntro } from "./components/PageIntro";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { AlertTriangle, ArrowRight, Bot, Clock3, Link2, MoreHorizontal, Plus, RefreshCw, Search, ShieldCheck, ShieldX, Workflow } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bot, Link2, Plus, RefreshCw, Search, ShieldCheck, ShieldX, Workflow } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertDialog, AlertDialogCancel, AlertDialogContent, Badge, Button, Dialog, DialogContent, Field, Input, Select, SelectOption, Textarea,
+  AlertDialog, AlertDialogCancel, AlertDialogContent, Badge, Button, DEFAULT_PAGE_SIZE, Dialog, DialogContent, Field, Input, PaginationBar, RowActions, Select, SelectOption, Textarea, type PageSizeOption, type RowAction,
 } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
@@ -22,6 +25,7 @@ export function ResourceDelegationsPage({ host }: { host: PraxisIdentityHost }) 
   const [nextCursor, setNextCursor] = useState<string>();
   const [cursorTrail, setCursorTrail] = useState<Array<string | undefined>>([undefined]);
   const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<VisibleStatus>("all");
   const [selected, setSelected] = useState<ResourceDelegation>();
@@ -35,13 +39,13 @@ export function ResourceDelegationsPage({ host }: { host: PraxisIdentityHost }) 
   const mayCreate = host.hasCapability(resourceDelegationPermissions.create);
   const mayRevoke = host.hasCapability(resourceDelegationPermissions.revoke);
 
-  const load = useCallback(async (cursor = cursorTrail[pageIndex]) => {
+  const load = useCallback(async (cursor = cursorTrail[pageIndex], limit = pageSize) => {
     const current = ++sequence.current;
     setFailure(undefined);
     setLoadState("loading");
     if (!mayRead) { setLoadState("denied"); return; }
     try {
-      const page = await client.list(cursor);
+      const page = await client.list(cursor, limit);
       if (current !== sequence.current) return;
       setItems(page.items);
       setNextCursor(page.nextCursor);
@@ -52,7 +56,7 @@ export function ResourceDelegationsPage({ host }: { host: PraxisIdentityHost }) 
       setFailure(error);
       setLoadState(error.status === 403 ? "denied" : "error");
     }
-  }, [client, cursorTrail, mayRead, pageIndex]);
+  }, [client, cursorTrail, mayRead, pageIndex, pageSize]);
 
   useEffect(() => { void load(); return () => { sequence.current += 1; }; }, [load]);
 
@@ -110,8 +114,26 @@ export function ResourceDelegationsPage({ host }: { host: PraxisIdentityHost }) 
     { id: "scope", header: i18n.text("delegationAccess"), cell: ({ row }) => <code className="pi-code pi-delegation-capability">{row.original.resource}:{row.original.action}</code> },
     { accessorKey: "expiresAtMillis", header: i18n.text("delegationExpires"), cell: ({ getValue }) => <span className="pi-date">{i18n.date(Number(getValue()))}</span> },
     { id: "status", header: i18n.text("status"), cell: ({ row }) => <DelegationStatus item={row.original} now={now} i18n={i18n} /> },
-    { id: "actions", header: () => <span className="pi-sr-only">{i18n.text("actions")}</span>, cell: ({ row }) => <Button variant="ghost" onClick={() => openDelegation(row.original)} aria-label={`${i18n.text("delegationDetails")}: ${row.original.actorApplicationKey}`}><MoreHorizontal size={17} />{i18n.text("details")}</Button> },
-  ], [i18n, now, openDelegation]);
+    {
+      id: "actions",
+      header: i18n.text("actions"),
+      cell: ({ row }) => {
+        const item = row.original;
+        const actions: RowAction[] = [
+        ];
+        if (effectiveStatus(item, now) === "active" && mayRevoke) {
+          actions.push({
+            key: "revoke",
+            label: i18n.text("rowActionRevoke"),
+            danger: true,
+            disabled: busy,
+            onSelect: () => setRevokeTarget(item),
+          });
+        }
+        return <RowActions actions={actions} moreLabel={i18n.text("moreActions")} />;
+      },
+    },
+  ], [busy, i18n, mayRevoke, now, openDelegation]);
   const table = useReactTable({ data: visible, columns, getCoreRowModel: getCoreRowModel() });
 
   const nextPage = () => {
@@ -122,15 +144,17 @@ export function ResourceDelegationsPage({ host }: { host: PraxisIdentityHost }) 
   };
 
   return <main className="pi-page pi-delegation-page" lang={i18n.locale}>
-    <header className="pi-page-header"><div><p className="pi-eyebrow">Praxis Identity</p><h1>{i18n.text("delegationsTitle")}</h1><p className="pi-page-description">{i18n.text("delegationsDescription")}</p></div><Button variant="primary" disabled={!mayCreate || busy} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} onClick={() => setCreateOpen(true)}><Plus size={17} />{i18n.text("delegationCreate")}</Button></header>
-    <section className="pi-authority" aria-labelledby="delegation-authority"><ShieldCheck size={19} /><div><h2 id="delegation-authority">{i18n.text("delegationAuthorityTitle")}</h2><p>{i18n.text("delegationAuthorityBody")}</p></div><span className="pi-read-only"><Clock3 size={14} />{i18n.text("delegationTemporaryOnly")}</span></section>
-    <section className="pi-delegation-chain" aria-label={i18n.text("delegationBoundaryTitle")}>
+    <header className="pi-page-header"><PageIntro title={i18n.text("delegationsTitle")} description={i18n.text("delegationsDescription")}
+          help={i18n.text("delegationAuthorityTitle")} scope={i18n.text("delegationTemporaryOnly")}>
+          <p>{i18n.text("delegationAuthorityBody")}</p>
+        <section className="pi-delegation-chain" aria-label={i18n.text("delegationBoundaryTitle")}>
       <span><Bot size={16} />{i18n.text("delegationServiceAccount")}</span><ArrowRight size={15} aria-hidden="true" />
       <span><Link2 size={16} />{i18n.text("delegationSingleWorkspace")}</span><ArrowRight size={15} aria-hidden="true" />
-      <span><Workflow size={16} />runtime_workspace:operate</span>
+      <span><Workflow size={16} />{i18n.text("delegationOperate")}</span>
       <small>{i18n.text("delegationBoundaryBody")}</small>
     </section>
-    {notice ? <div className="pi-notice pi-notice--success" role="status"><ShieldCheck size={18} /><span>{notice}</span><Button variant="ghost" aria-label={i18n.text("close")} onClick={() => setNotice(undefined)}>×</Button></div> : null}
+        </PageIntro><Button variant="primary" disabled={!mayCreate || busy} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} onClick={() => setCreateOpen(true)}><Plus size={17} />{i18n.text("delegationCreate")}</Button></header>
+        {notice ? <div className="pi-notice pi-notice--success" role="status"><ShieldCheck size={18} /><span>{notice}</span><Button variant="ghost" aria-label={i18n.text("close")} onClick={() => setNotice(undefined)}>×</Button></div> : null}
     {failure && loadState === "ready" ? <div className="pi-inline-error" role="alert"><AlertTriangle size={17} />{delegationFailure(failure, i18n)}</div> : null}
     <section className="pi-workspace" aria-label={i18n.text("delegationsTitle")}>
       <div className="pi-toolbar">
@@ -145,18 +169,34 @@ export function ResourceDelegationsPage({ host }: { host: PraxisIdentityHost }) 
         {loadState === "error" ? <DelegationState tone="error" title={delegationFailure(failure, i18n)} action={<Button onClick={() => void load()}>{i18n.text("retry")}</Button>} /> : null}
         {loadState === "ready" && items.length === 0 ? <DelegationState title={i18n.text("delegationEmptyTitle")} body={i18n.text("delegationEmptyBody")} action={mayCreate ? <Button variant="primary" onClick={() => setCreateOpen(true)}>{i18n.text("delegationCreate")}</Button> : undefined} /> : null}
         {loadState === "ready" && items.length > 0 && visible.length === 0 ? <DelegationState title={i18n.text("delegationNoMatchesTitle")} body={i18n.text("delegationNoMatchesBody")} /> : null}
-        {loadState === "ready" && visible.length > 0 ? <><table className="pi-table pi-delegation-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.delegationId}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{visible.map((item) => <Button className="pi-mobile-card pi-delegation-mobile-card" key={item.delegationId} onClick={() => setSelected(item)}><span><strong>{item.actorApplicationKey}</strong><DelegationStatus item={item} now={now} i18n={i18n} /></span><small>{item.workspaceId}</small><small>{i18n.text(purposeKey(item.purpose))}</small></Button>)}</div></> : null}
+        {loadState === "ready" && visible.length > 0 ? <><table className="pi-table pi-delegation-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.delegationId} tabIndex={0} onClick={() => setSelected((current) => (current?.delegationId === row.original.delegationId ? undefined : row.original))} onKeyDown={(event) => { if (event.key === "Enter") setSelected((current) => (current?.delegationId === row.original.delegationId ? undefined : row.original)); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{visible.map((item) => <Button className="pi-mobile-card pi-delegation-mobile-card" key={item.delegationId} onClick={() => setSelected(item)}><span><strong>{item.actorApplicationKey}</strong><DelegationStatus item={item} now={now} i18n={i18n} /></span><small>{item.workspaceId}</small><small>{i18n.text(purposeKey(item.purpose))}</small></Button>)}</div></> : null}
       </div>
-      {loadState === "ready" && items.length > 0 ? <div className="pi-pagination"><span>{i18n.text("pageNumber", { page: pageIndex + 1 })}</span><div><Button disabled={pageIndex === 0} onClick={() => setPageIndex((value) => Math.max(0, value - 1))}>{i18n.text("previousPage")}</Button><Button disabled={!nextCursor} onClick={nextPage}>{i18n.text("nextPage")}</Button></div></div> : null}
+      {loadState === "ready" ? (
+        <PaginationBar
+          page={pageIndex + 1}
+          pageSize={pageSize}
+          itemCount={visible.length}
+          hasPrevious={pageIndex > 0}
+          hasNext={Boolean(nextCursor)}
+          i18n={i18n}
+          onPrevious={() => setPageIndex((value) => Math.max(0, value - 1))}
+          onNext={nextPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setCursorTrail([undefined]);
+            setPageIndex(0);
+          }}
+        />
+      ) : null}
     </section>
-    {createOpen ? <CreateDelegationDialog busy={busy} i18n={i18n} onClose={() => setCreateOpen(false)} onBegin={client.beginCreate} onCreate={create} /> : null}
+    {createOpen ? <CreateDelegationDialog host={host} busy={busy} i18n={i18n} onClose={() => setCreateOpen(false)} onBegin={client.beginCreate} onCreate={create} /> : null}
     <DelegationDrawer item={selected} now={now} mayRevoke={mayRevoke} busy={busy} i18n={i18n} onClose={() => setSelected(undefined)} onRevoke={setRevokeTarget} />
     {revokeTarget ? <RevokeDelegationDialog key={revokeTarget.delegationId} item={revokeTarget} busy={busy} i18n={i18n}
       onClose={() => setRevokeTarget(undefined)} onBegin={(reason, key) => client.beginRevoke({ delegationId: revokeTarget.delegationId, expectedRevision: revokeTarget.revision, reason }, key)} onRevoke={revoke} /> : null}
   </main>;
 }
 
-function CreateDelegationDialog({ busy, i18n, onClose, onBegin, onCreate }: { busy: boolean; i18n: Translator; onClose(): void;
+function CreateDelegationDialog({ host, busy, i18n, onClose, onBegin, onCreate }: { host: PraxisIdentityHost; busy: boolean; i18n: Translator; onClose(): void;
   onBegin(input: CreateResourceDelegationInput, key: string): Promise<DelegationChallenge>;
   onCreate(input: CreateResourceDelegationInput, attempt: DelegationAttempt): Promise<void> }) {
   const [actor, setActor] = useState("");
@@ -180,14 +220,19 @@ function CreateDelegationDialog({ busy, i18n, onClose, onBegin, onCreate }: { bu
     <form className="pi-form" onSubmit={submit}>
       <fieldset className="pi-delegation-fields" disabled={submitting || Boolean(assurance.pending)}>
       <div className="pi-form-grid">
-        <Field label={i18n.text("delegationActor")} help={i18n.text("delegationActorHelp")} htmlFor="delegation-actor"><Input id="delegation-actor" className="pi-code-input" value={actor} onChange={(event) => setActor(event.target.value.trim())} autoComplete="off" /></Field>
-        <Field label={i18n.text("delegationWorkspace")} help={i18n.text("delegationWorkspaceHelp")} htmlFor="delegation-workspace"><Input id="delegation-workspace" className="pi-code-input" value={workspace} onChange={(event) => setWorkspace(event.target.value.trim())} autoComplete="off" /></Field>
+        <Field label={i18n.text("delegationActor")} help={i18n.text("delegationActorHelp")} htmlFor="delegation-actor"><praxis-choice config={{ inputId: "delegation-actor", label: i18n.text("delegationActor"), value: actor, onPick: setActor,
+          emptyText: host.hasCapability(serviceAccountPermissions.search) ? i18n.text("noActiveActors") : undefined,
+          load: host.hasCapability(serviceAccountPermissions.search) ? signal => actorChoices(host, signal) : undefined,
+          custom: !host.hasCapability(serviceAccountPermissions.search) }} /></Field>
+        <Field label={i18n.text("delegationWorkspace")} help={i18n.text("delegationWorkspaceHelp")} htmlFor="delegation-workspace"><praxis-choice config={{ inputId: "delegation-workspace", label: i18n.text("delegationWorkspace"), value: workspace,
+          onPick: setWorkspace, emptyText: host.choices?.workspaces ? i18n.text("noOwnedWorkspaces") : undefined,
+          load: host.choices?.workspaces, custom: !host.choices?.workspaces }} /></Field>
         <Field label={i18n.text("delegationPurpose")} help={i18n.text("delegationPurposeHelp")} htmlFor="delegation-purpose"><Select id="delegation-purpose" value={purpose} onChange={(event) => setPurpose(event.target.value as ResourceDelegationPurpose)}><SelectOption value="agent_execution">{i18n.text("delegationPurposeAgent")}</SelectOption><SelectOption value="automation_execution">{i18n.text("delegationPurposeAutomation")}</SelectOption><SelectOption value="integration_execution">{i18n.text("delegationPurposeIntegration")}</SelectOption></Select></Field>
         <Field label={i18n.text("delegationExpires")} help={i18n.text("delegationExpiresHelp")} htmlFor="delegation-expires"><Input id="delegation-expires" type="datetime-local" value={expires} min={localDateTime(Date.now() + 5 * 60 * 1000)} max={localDateTime(Date.now() + 90 * 24 * 60 * 60 * 1000)} onChange={(event) => setExpires(event.target.value)} /></Field>
       </div>
       <Field label={i18n.text("operationReason")} help={i18n.text("delegationReasonHelp")} htmlFor="delegation-reason"><Textarea id="delegation-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={512} /></Field>
       </fieldset>
-      <div className="pi-delegation-impact"><span>{i18n.text("delegationGrantPreview")}</span><div><code>{actor || i18n.text("delegationServiceAccount")}</code><ArrowRight size={14} /><code>{workspace || i18n.text("delegationSingleWorkspace")}</code></div><strong>praxis-control · runtime_workspace:operate</strong><small>{i18n.text("delegationGrantPreviewHelp")}</small></div>
+      <div className="pi-delegation-impact"><span className="praxis-title"><span>{i18n.text("delegationGrantPreview")}</span><praxis-tip label={i18n.text("delegationGrantPreview")} text={i18n.text("delegationGrantPreviewHelp")} /></span><div><code>{actor || i18n.text("delegationServiceAccount")}</code><ArrowRight size={14} /><code>{workspace || i18n.text("delegationSingleWorkspace")}</code></div><strong>praxis-control · runtime_workspace:operate</strong></div>
       {invalid ? <div className="pi-inline-error" role="alert"><AlertTriangle size={17} />{i18n.text("delegationInvalidForm")}</div> : null}
       <DelegationVerification assurance={assurance} id="delegation-create-code" i18n={i18n} />
       <div className="pi-dialog-actions"><Button type="button" disabled={submitting} onClick={onClose}>{i18n.text("cancel")}</Button>

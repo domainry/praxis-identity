@@ -152,8 +152,10 @@ const roleDefinitionKeys = new Set([
 
 export function roleClient(host: PraxisIdentityHost) {
   return {
-  async list(input: { after?: string; search?: string } = {}, signal?: AbortSignal): Promise<RolePage> {
-    const query = new URLSearchParams({ limit: "50" });
+  async list(input: { after?: string; limit?: number; search?: string } = {}, signal?: AbortSignal): Promise<RolePage> {
+    const limit = input.limit ?? 50;
+    if (!boundedInteger(limit, 1, 100)) throw new ApiFailure(400, "invalid_request");
+    const query = new URLSearchParams({ limit: String(limit) });
     if (input.after) query.set("after", input.after);
     if (input.search?.trim()) query.set("search", input.search.trim());
     const response = await host.request({ audience: identityAudience, path: `${basePath}?${query}`, init: { method: "GET", headers: { Accept: "application/json" }, signal } });

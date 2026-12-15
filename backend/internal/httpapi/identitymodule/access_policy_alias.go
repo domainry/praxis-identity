@@ -474,7 +474,7 @@ func validAccessReviewItem(item accessReviewItemProjection) bool {
 	if !organizationUnitIdentifier.MatchString(item.ReviewItemID) || !organizationUnitIdentifier.MatchString(item.ReviewID) ||
 		!organizationUnitIdentifier.MatchString(item.UserID) || !organizationUnitIdentifier.MatchString(item.RoleID) || !organizationUnitIdentifier.MatchString(item.RoleKey) ||
 		(item.RiskLevel != "normal" && item.RiskLevel != "elevated" && item.RiskLevel != "privileged") ||
-		(item.Priority != "low" && item.Priority != "medium" && item.Priority != "high" && item.Priority != "critical") ||
+		(item.Priority != "normal" && item.Priority != "high" && item.Priority != "critical") ||
 		(item.Status != "pending" && item.Status != "decided") || item.Version < 1 || len(item.PermissionStates) > 5_000 || len(item.PriorityReasons) > 64 {
 		return false
 	}

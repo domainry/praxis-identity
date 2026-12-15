@@ -105,11 +105,12 @@ describe("MembersPage", () => {
 
     render(<MembersPage host={host} />);
     await waitFor(() => assert.ok(screen.getAllByText("Alice Example").length > 0));
-    fireEvent.click(screen.getByRole("button", { name: "成员详情: Alice Example" }));
-    fireEvent.click(screen.getByRole("button", { name: "管理角色" }));
+    fireEvent.click(screen.getAllByText("Alice Example")[0]!.closest("tr")!);
+    fireEvent.click(screen.getAllByRole("button", { name: "管理角色" })[0]!);
     await waitFor(() => assert.ok(screen.getByRole("heading", { name: "Alice Example 的角色" })));
     await waitFor(() => assert.ok(screen.getByText("Reviewer")));
     const roleSelect = screen.getByLabelText("角色");
+    assert.equal(roleSelect.textContent, "请选择角色");
     fireEvent.click(roleSelect);
     assert.ok(await screen.findByRole("option", { name: "Editor (editor)" }));
     assert.equal(requests.some((request) => request.path.includes("tenant_id")), false);
@@ -150,8 +151,8 @@ describe("MembersPage", () => {
 
     render(<MembersPage host={host} />);
     await waitFor(() => assert.ok(screen.getAllByText("Alice Example").length > 0));
-    fireEvent.click(screen.getByRole("button", { name: "成员详情: Alice Example" }));
-    fireEvent.click(screen.getByRole("button", { name: "管理数据范围上下文" }));
+    fireEvent.click(screen.getAllByText("Alice Example")[0]!.closest("tr")!);
+    fireEvent.click(screen.getAllByRole("button", { name: "管理数据范围上下文" })[0]!);
     await waitFor(() => assert.ok(screen.getByRole("heading", { name: "Alice Example 的数据范围上下文" })));
     const supportOrganization = await screen.findByLabelText("支持组织");
     fireEvent.click(supportOrganization);

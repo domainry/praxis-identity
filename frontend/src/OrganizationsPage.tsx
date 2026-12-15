@@ -1,16 +1,8 @@
+import { organizationTree, organizationChoices } from "./organizations";
+import { OrganizationTree } from "./components/OrganizationTree";
+import { PageIntro } from "./components/PageIntro";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import {
-  AlertTriangle,
-  Building2,
-  CheckCircle2,
-  MoreHorizontal,
-  Network,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-} from "lucide-react";
+import { AlertTriangle, Building2, CheckCircle2, Pencil, Plus, RefreshCw, Search } from "lucide-react";
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertDialog,
@@ -19,12 +11,17 @@ import {
   AlertDialogContent,
   Badge,
   Button,
+  DEFAULT_PAGE_SIZE,
   Dialog,
   DialogContent,
   Field,
   Input,
+  PaginationBar,
+  RowActions,
   Select,
   SelectOption,
+  type PageSizeOption,
+  type RowAction,
 } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
@@ -33,8 +30,8 @@ import {
   organizationClient,
   organizationNodeTypes,
   organizationPermissions,
-  type OrganizationPage,
   type OrganizationNodeType,
+  type OrganizationPage,
   type OrganizationStatus,
   type OrganizationUnit,
   type OrganizationUnitInput,
@@ -50,98 +47,155 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
   const mayUpdate = host.hasCapability(organizationPermissions.get) && host.hasCapability(organizationPermissions.update);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [failure, setFailure] = useState<ApiFailure>();
-  const [items, setItems] = useState<OrganizationUnit[]>([]);
+  const [units, setUnits] = useState<OrganizationUnit[]>([]);
+  const [serverPage, setServerPage] = useState<OrganizationPage>({ items: [], pageSize: DEFAULT_PAGE_SIZE, total: 0, hasNext: false });
+  const [cursor, setCursor] = useState<string>();
+  const [cursorHistory, setCursorHistory] = useState<Array<string | undefined>>([]);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [status, setStatus] = useState<"all" | OrganizationStatus>("all");
-  const [afterId, setAfterId] = useState<string>();
-  const [backStack, setBackStack] = useState<string[]>([]);
-  const [pageTotal, setPageTotal] = useState(0);
-  const [hasNextPage, setHasNextPage] = useState(false);
-  const [nextId, setNextId] = useState<string>();
+  const [branch, setBranch] = useState("");
+  const tree = useMemo(() => organizationTree(units), [units]);
+  const current = tree.byId.get(branch);
+  const branchItems = useMemo(() => {
+    if (!current) return [];
+    const term = deferredQuery.trim().toLowerCase();
+    return tree.nodes
+      .filter(({ unit, parents, path }) =>
+        (unit === current || parents.includes(current.organizationUnitId)) &&
+        (status === "all" || status === unit.status) &&
+        (!term || [unit.code, unit.organizationUnitId, path, i18n.text('unit_' + unit.nodeType as `unit_${OrganizationNodeType}`)].some(text => text.toLowerCase().includes(term))))
+      .map(node => node.unit);
+  }, [tree, deferredQuery, status, current, i18n]);
+  const items = current ? branchItems : serverPage.items;
+  const pageTotal = current ? branchItems.length : serverPage.total;
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<OrganizationUnit>();
   const [editing, setEditing] = useState<OrganizationUnit | null>();
   const [statusTarget, setStatusTarget] = useState<OrganizationUnit>();
   const [notice, setNotice] = useState<string>();
   const requestSequence = useRef(0);
+  const treeSequence = useRef(0);
+  const treeLoadedRevision = useRef(-1);
   const primaryAction = useRef<HTMLButtonElement | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     const sequence = ++requestSequence.current;
     setLoadState("loading");
     setFailure(undefined);
     if (!mayRead) {
-      setItems([]);
+      setUnits([]);
+      setServerPage({ items: [], pageSize, total: 0, hasNext: false });
       setLoadState("denied");
       return;
     }
+    const trimmedSearch = deferredQuery.trim();
+    const isInitialUnfiltered = !cursor && !trimmedSearch && status === "all";
     try {
-      const value = await client.list({
-        ...(afterId ? { afterId } : {}),
-        pageSize: 50,
-        ...(deferredQuery.trim() ? { search: deferredQuery.trim() } : {}),
-        ...(status === "all" ? {} : { status }),
-      });
-      if (requestSequence.current !== sequence) return;
-      setItems(value.items);
-      setPageTotal(value.total);
-      setHasNextPage(value.hasNext);
-      setNextId(value.nextId);
+      const page = await client.list(
+        {
+          ...(cursor ? { afterId: cursor } : {}),
+          pageSize,
+          ...(trimmedSearch ? { search: trimmedSearch } : {}),
+          ...(status === "all" ? {} : { status }),
+        },
+        signal,
+      );
+      if (requestSequence.current !== sequence || signal?.aborted) return;
+      setServerPage(page);
       setLoadState("ready");
-      return value.items;
+
+      if (treeLoadedRevision.current !== revision) {
+        treeLoadedRevision.current = revision;
+        const currentTreeSeq = ++treeSequence.current;
+        if (isInitialUnfiltered && !page.hasNext) {
+          setUnits(page.items);
+        } else {
+          void (async () => {
+            try {
+              const allUnits: OrganizationUnit[] = isInitialUnfiltered ? [...page.items] : [];
+              const seen = new Set<string>();
+              let afterId: string | undefined = isInitialUnfiltered ? page.nextId : undefined;
+              if (isInitialUnfiltered && afterId) seen.add(afterId);
+              do {
+                const part = await client.list({ ...(afterId ? { afterId } : {}), pageSize: 200 }, signal);
+                if (treeSequence.current !== currentTreeSeq || signal?.aborted) return;
+                allUnits.push(...part.items);
+                if (!part.hasNext) break;
+                if (!part.nextId || seen.has(part.nextId)) break;
+                seen.add(part.nextId);
+                afterId = part.nextId;
+              } while (true);
+              if (treeSequence.current === currentTreeSeq && !signal?.aborted) {
+                setUnits(allUnits);
+              }
+            } catch {
+              // Keep existing tree units if background tree hydration fails
+            }
+          })();
+        }
+      }
     } catch (error) {
-      if (requestSequence.current !== sequence) return;
+      if (requestSequence.current !== sequence || signal?.aborted) return;
       const apiFailure = error instanceof ApiFailure ? error : new ApiFailure(0, "network_error");
       setFailure(apiFailure);
       setLoadState(apiFailure.status === 403 ? "denied" : "error");
       return undefined;
     }
-  }, [afterId, client, deferredQuery, mayRead, revision, status]);
+  }, [client, cursor, deferredQuery, mayRead, pageSize, revision, status]);
 
   useEffect(() => {
-    void load();
-    return () => { requestSequence.current += 1; };
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => { controller.abort(); requestSequence.current += 1; };
   }, [load]);
 
-  const openDetails = useCallback((item: OrganizationUnit) => setSelected(item), []);
+  const openDetails = useCallback((item: OrganizationUnit) => setSelected((current) => (current?.organizationUnitId === item.organizationUnitId ? undefined : item)), []);
   const columns = useMemo<ColumnDef<OrganizationUnit>[]>(() => [
     {
       accessorKey: "name",
       header: i18n.text("organization"),
       cell: ({ row }) => (
-        <span className="pi-organization-name" style={{ paddingInlineStart: `${Math.min(row.original.depth, 8) * 14}px` }}>
+        <span className="pi-organization-name">
           <i aria-hidden="true" />
-          <span><strong>{row.original.name}</strong><small>{row.original.organizationUnitId}</small></span>
+          <span><strong>{row.original.name}</strong></span>
         </span>
       ),
     },
     { accessorKey: "code", header: i18n.text("organizationCode"), cell: ({ getValue }) => <code className="pi-code">{String(getValue())}</code> },
-    { accessorKey: "nodeType", header: i18n.text("organizationType") },
-    { accessorKey: "path", header: i18n.text("organizationPath"), cell: ({ getValue }) => <code className="pi-code pi-org-path">{String(getValue())}</code> },
+    { accessorKey: "nodeType", header: i18n.text("organizationType"), cell: ({ row }) => i18n.text(`unit_${row.original.nodeType}`) },
+    { accessorKey: "parentId", header: i18n.text("organizationParent"), cell: ({ row }) => {
+      const id = row.original.parentId;
+      return id ? tree.byId.get(id)?.name ?? id : i18n.text("organizationRoot");
+    } },
     { id: "status", header: i18n.text("status"), cell: ({ row }) => <OrganizationStatusBadge status={row.original.status} i18n={i18n} /> },
     {
       id: "actions",
-      header: () => <span className="pi-sr-only">{i18n.text("actions")}</span>,
-      cell: ({ row }) => (
-        <Button variant="ghost" className="pi-row-action" aria-label={`${i18n.text("organizationDetails")}: ${row.original.name}`} onClick={(event) => { event.stopPropagation(); openDetails(row.original); }}>
-          <MoreHorizontal aria-hidden="true" size={18} />
-        </Button>
-      ),
+      header: i18n.text("actions"),
+      cell: ({ row }) => {
+        const unit = row.original;
+        const actions: RowAction[] = [];
+        if (mayUpdate) {
+          actions.push({ key: "edit", label: i18n.text("rowActionEdit"), onSelect: () => setEditing(unit) });
+          actions.push({
+            key: "status",
+            label: i18n.text(unit.status === "active" ? "rowActionDisable" : "rowActionEnable"),
+            danger: unit.status === "active",
+            onSelect: () => setStatusTarget(unit),
+          });
+        }
+        return <RowActions actions={actions} moreLabel={i18n.text("moreActions")} />;
+      },
     },
-  ], [i18n, openDetails]);
+  ], [i18n, mayUpdate, openDetails, tree]);
   const table = useReactTable({ data: items, columns, getCoreRowModel: getCoreRowModel() });
 
-  const resetPagination = useCallback(() => {
-    setAfterId(undefined);
-    setBackStack([]);
-  }, []);
-
-  const loadParentCandidates = useCallback((search: string, signal?: AbortSignal): Promise<OrganizationPage> => client.list({
-    pageSize: 200,
-    ...(search.trim() ? { search: search.trim() } : {}),
-    status: "active",
-  }, signal), [client]);
+  const resetPagination = () => {
+    setCursor(undefined);
+    setCursorHistory([]);
+  };
+  const resetFilters = () => { setQuery(""); setStatus("all"); resetPagination(); };
 
   const save = async (value: OrganizationUnitInput) => {
     const saved = editing ? await client.update(editing, value) : await client.create(value);
@@ -171,26 +225,28 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
   return (
     <main className="pi-page" lang={i18n.locale} data-product-list-page>
       <header className="pi-page-header">
-        <div>
-          <p className="pi-eyebrow">Praxis Identity</p>
-          <h1>{i18n.text("organizationsTitle")}</h1>
-          <p className="pi-page-description">{i18n.text("organizationsDescription")}</p>
-        </div>
+        <PageIntro title={i18n.text("organizationsTitle")} description={i18n.text("organizationsDescription")}
+          help={i18n.text("organizationAuthorityTitle")} scope={i18n.text("tenantScoped")}>
+          <p>{i18n.text("organizationAuthorityBody")}</p>
+        </PageIntro>
         <Button ref={primaryAction} variant="primary" disabled={!mayCreate} onClick={() => setEditing(null)} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create">
-          <Plus aria-hidden="true" size={17} />{i18n.text("createOrganization")}
+          <Plus aria-hidden="true" size={17} />{i18n.text(current?.status === "active" ? "orgChild" : "createOrganization")}
         </Button>
       </header>
 
-      <section className="pi-authority" aria-labelledby="pi-organization-authority-title">
-        <ShieldCheck aria-hidden="true" size={19} />
-        <div><h2 id="pi-organization-authority-title">{i18n.text("organizationAuthorityTitle")}</h2><p>{i18n.text("organizationAuthorityBody")}</p></div>
-        <span className="pi-read-only"><Network aria-hidden="true" size={14} />{i18n.text("tenantScoped")}</span>
-      </section>
 
       {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><Button unstyled onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</Button></div> : null}
       {failure && loadState === "ready" ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{organizationFailureMessage(failure, i18n)}</div> : null}
 
-      <section className="pi-workspace" aria-label={i18n.text("organizationsTitle")} data-product-list-primary>
+      <div className="pi-org-layout">
+      {loadState === "ready" && <OrganizationTree tree={tree} current={current?.organizationUnitId ?? ""} i18n={i18n}
+        select={id => { setBranch(id); resetFilters(); }} />}
+      <section className="pi-workspace pi-org-results" aria-label={i18n.text("organizationsTitle")} data-product-list-primary>
+        {loadState === "ready" && <div className="pi-org-context">
+          <strong>{current ? tree.paths.get(current.organizationUnitId) : i18n.text("orgAll")}</strong>
+          {current && <span>{i18n.text("orgBranch")}</span>}
+          <span className="pi-current-page">{i18n.text("organizationResultCount", { visible: items.length, total: pageTotal })}</span>
+        </div>}
         <div className="pi-toolbar" data-product-list-query>
           <label className="pi-search">
             <span className="pi-sr-only">{i18n.text("organizationSearchLabel")}</span>
@@ -205,7 +261,7 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
               <SelectOption value="disabled">{i18n.text("organizationDisabled")}</SelectOption>
             </Select>
           </label>
-          <span className="pi-current-page">{i18n.text("organizationResultCount", { visible: items.length, total: pageTotal })}</span>
+          {(query || status !== "all") && <Button variant="ghost" onClick={resetFilters}>{i18n.text("orgClear")}</Button>}
           <Button variant="ghost" onClick={() => setRevision((current) => current + 1)} disabled={loadState === "loading"}><RefreshCw aria-hidden="true" size={16} />{i18n.text("refresh")}</Button>
         </div>
 
@@ -217,48 +273,62 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
           {loadState === "ready" && items.length === 0 && (Boolean(deferredQuery.trim()) || status !== "all") ? <StatePanel kind="empty" title={i18n.text("organizationNoMatchesTitle")} body={i18n.text("organizationNoMatchesBody")} /> : null}
           {loadState === "ready" && items.length > 0 ? (
             <>
-              <table className="pi-table">
+              <table className="pi-table pi-units">
                 <thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead>
                 <tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.organizationUnitId} tabIndex={0} onClick={() => openDetails(row.original)} onKeyDown={(event) => { if (event.key === "Enter") openDetails(row.original); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody>
               </table>
-              <div className="pi-mobile-list">{items.map((item) => <Button unstyled className="pi-mobile-card" key={item.organizationUnitId} onClick={() => openDetails(item)}><span><strong>{item.name}</strong><OrganizationStatusBadge status={item.status} i18n={i18n} /></span><small>{item.code} · {item.nodeType}</small><small className="pi-code">{item.path}</small></Button>)}</div>
+              <div className="pi-mobile-list">{items.map((item) => <Button unstyled className="pi-mobile-card" key={item.organizationUnitId} onClick={() => openDetails(item)}><span><strong>{item.name}</strong><OrganizationStatusBadge status={item.status} i18n={i18n} /></span><small>{item.code} · {i18n.text(`unit_${item.nodeType}`)}</small>{item.parentId && <small>{tree.paths.get(item.organizationUnitId)}</small>}</Button>)}</div>
             </>
           ) : null}
         </div>
-        {loadState === "ready" ? <div className="pi-pagination" aria-label={i18n.text("pageNumber", { page: backStack.length + 1 })}>
-          <Button disabled={backStack.length === 0} onClick={() => {
-            const previous = backStack[backStack.length - 1] ?? "";
-            setBackStack((current) => current.slice(0, -1));
-            setAfterId(previous || undefined);
-          }}>{i18n.text("previousPage")}</Button>
-          <span>{i18n.text("pageNumber", { page: backStack.length + 1 })}</span>
-          <Button disabled={!hasNextPage || !nextId} onClick={() => {
-            if (!nextId) return;
-            setBackStack((current) => [...current, afterId ?? ""]);
-            setAfterId(nextId);
-          }}>{i18n.text("nextPage")}</Button>
-        </div> : null}
+        {loadState === "ready" && !current ? (
+          <PaginationBar
+            page={cursorHistory.length + 1}
+            pageSize={pageSize}
+            itemCount={serverPage.items.length}
+            total={serverPage.total}
+            hasPrevious={cursorHistory.length > 0}
+            hasNext={Boolean(serverPage.hasNext && serverPage.nextId)}
+            i18n={i18n}
+            onPrevious={() => {
+              const history = [...cursorHistory];
+              setCursor(history.pop());
+              setCursorHistory(history);
+            }}
+            onNext={() => {
+              setCursorHistory((history) => [...history, cursor]);
+              setCursor(serverPage.nextId);
+            }}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setCursor(undefined);
+              setCursorHistory([]);
+            }}
+          />
+        ) : null}
       </section>
+      </div>
 
       <OrganizationDrawer
         item={selected}
+        tree={tree}
         i18n={i18n}
         mayUpdate={mayUpdate}
         onClose={() => setSelected(undefined)}
         onEdit={(item) => { setSelected(undefined); setEditing(item); }}
         onChangeStatus={(item) => setStatusTarget(item)}
       />
-      <OrganizationEditor open={editing !== undefined} record={editing ?? null} organizations={items} loadParentCandidates={loadParentCandidates} i18n={i18n} onOpenChange={(open) => { if (!open) setEditing(undefined); }} onSave={save} />
-      <StatusDialog target={statusTarget} i18n={i18n} onClose={() => setStatusTarget(undefined)} onConfirm={() => void changeStatus()} />
+      <OrganizationEditor open={editing !== undefined} record={editing ?? null} organizations={units} defaultParent={current?.status === "active" ? current.organizationUnitId : undefined} i18n={i18n} onOpenChange={(open) => { if (!open) setEditing(undefined); }} onSave={save} />
+      <StatusDialog path={statusTarget && tree.paths.get(statusTarget.organizationUnitId)} target={statusTarget} i18n={i18n} onClose={() => setStatusTarget(undefined)} onConfirm={() => void changeStatus()} />
     </main>
   );
 }
 
-function OrganizationEditor({ open, record, organizations, loadParentCandidates, i18n, onOpenChange, onSave }: {
+function OrganizationEditor({ open, record, organizations, defaultParent, i18n, onOpenChange, onSave }: {
   open: boolean;
   record: OrganizationUnit | null;
   organizations: OrganizationUnit[];
-  loadParentCandidates(search: string, signal?: AbortSignal): Promise<OrganizationPage>;
+  defaultParent?: string;
   i18n: Translator;
   onOpenChange(open: boolean): void;
   onSave(value: OrganizationUnitInput): Promise<void>;
@@ -267,42 +337,15 @@ function OrganizationEditor({ open, record, organizations, loadParentCandidates,
   const [errors, setErrors] = useState<Partial<Record<keyof OrganizationUnitInput, string>>>({});
   const [failure, setFailure] = useState<ApiFailure>();
   const [submitting, setSubmitting] = useState(false);
-  const [parentQuery, setParentQuery] = useState("");
-  const [parentCandidates, setParentCandidates] = useState<OrganizationUnit[]>([]);
-  const [parentTotal, setParentTotal] = useState(0);
-  const [parentsLoading, setParentsLoading] = useState(false);
-
   useEffect(() => {
     if (!open) return;
-    setValues(record ? editableInput(record) : emptyOrganizationInput());
+    setValues(record ? editableInput(record) : { ...emptyOrganizationInput(), parentId: defaultParent });
     setErrors({});
     setFailure(undefined);
     setSubmitting(false);
-    setParentQuery("");
-  }, [open, record]);
+  }, [open, record, defaultParent]);
 
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => {
-      setParentsLoading(true);
-      void loadParentCandidates(parentQuery, controller.signal).then((page) => {
-        setParentCandidates(page.items);
-        setParentTotal(page.total);
-      }).catch((error: unknown) => {
-        if (!controller.signal.aborted) setFailure(error instanceof ApiFailure ? error : new ApiFailure(0, "network_error"));
-      }).finally(() => {
-        if (!controller.signal.aborted) setParentsLoading(false);
-      });
-    }, 200);
-    return () => { window.clearTimeout(timeout); controller.abort(); };
-  }, [loadParentCandidates, open, parentQuery]);
-
-  const selectableParents = parentCandidates.filter((item) => item.organizationUnitId !== record?.organizationUnitId && !item.ancestorIds.includes(record?.organizationUnitId ?? ""));
-  const currentParent = record?.parentId ? organizations.find((item) => item.organizationUnitId === record.parentId) : undefined;
-  if (record?.parentId && !selectableParents.some((item) => item.organizationUnitId === record.parentId)) {
-    selectableParents.unshift(currentParent ?? { ...record, organizationUnitId: record.parentId, name: record.parentId, code: record.parentId, parentId: undefined });
-  }
+  const selectableParents = useMemo(() => organizationChoices(organizations, record ?? undefined), [organizations, record]);
   const update = <Key extends keyof OrganizationUnitInput>(key: Key, value: OrganizationUnitInput[Key]) => setValues((current) => ({ ...current, [key]: value }));
 
   const submit = async (event: FormEvent) => {
@@ -322,22 +365,17 @@ function OrganizationEditor({ open, record, organizations, loadParentCandidates,
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>
-      <DialogContent title={record ? i18n.text("editOrganizationTitle") : i18n.text("createOrganizationTitle")} description={i18n.text("organizationEditorDescription")} closeLabel={i18n.text("close")} editor={record ? "edit" : "create"}>
+      <DialogContent title={i18n.text(record ? "editOrganizationTitle" : defaultParent ? "orgChild" : "createOrganizationTitle")} description={i18n.text("organizationEditorDescription")} closeLabel={i18n.text("close")} editor={record ? "edit" : "create"}>
         <form className="pi-form pi-dialog-editor-form" onSubmit={submit}>
           <div className="pi-dialog-scroll" data-product-list-editor-scroll>
             <div className="pi-form-grid">
             <Field label={i18n.text("organization")} help={i18n.text("organizationNameHelp")} error={errors.name} htmlFor="pi-org-name"><Input id="pi-org-name" autoFocus value={values.name} maxLength={256} aria-invalid={Boolean(errors.name)} onChange={(event) => update("name", event.target.value)} /></Field>
             <Field label={i18n.text("organizationCode")} help={i18n.text("organizationCodeHelp")} error={errors.code} htmlFor="pi-org-code"><Input id="pi-org-code" className="pi-code-input" value={values.code} maxLength={128} aria-invalid={Boolean(errors.code)} onChange={(event) => update("code", event.target.value)} /></Field>
-            <Field label={i18n.text("organizationType")} help={i18n.text("organizationTypeHelp")} htmlFor="pi-org-type"><Select id="pi-org-type" value={values.nodeType} onChange={(event) => update("nodeType", event.target.value as OrganizationNodeType)}>{organizationNodeTypes.map((value) => <SelectOption key={value} value={value}>{value}</SelectOption>)}</Select></Field>
+            <Field label={i18n.text("organizationType")} help={i18n.text("organizationTypeHelp")} htmlFor="pi-org-type"><Select id="pi-org-type" value={values.nodeType} onChange={(event) => update("nodeType", event.target.value as OrganizationNodeType)}>{organizationNodeTypes.map((value) => <SelectOption key={value} value={value}>{i18n.text(`unit_${value}`)}</SelectOption>)}</Select></Field>
             <Field label={i18n.text("organizationParent")} help={i18n.text("organizationParentHelp")} htmlFor="pi-org-parent">
-              <div className="pi-parent-picker">
-                <Input value={parentQuery} maxLength={256} onChange={(event) => setParentQuery(event.target.value)} placeholder={i18n.text("organizationParentSearch")} aria-label={i18n.text("organizationParentSearch")} />
-                <Select id="pi-org-parent" value={values.parentId ?? ""} onChange={(event) => update("parentId", event.target.value || undefined)}>
-                  <SelectOption value="">{i18n.text("organizationRoot")}</SelectOption>
-                  {selectableParents.sort(compareHierarchy).map((item) => <SelectOption key={item.organizationUnitId} value={item.organizationUnitId}>{"—".repeat(Math.min(item.depth, 6))} {item.name} · {item.code}</SelectOption>)}
-                </Select>
-                <small>{parentsLoading ? i18n.text("organizationParentLoading") : i18n.text("organizationParentResults", { visible: selectableParents.length, total: parentTotal })}</small>
-              </div>
+              <praxis-choice config={{ inputId: "pi-org-parent", label: i18n.text("organizationParent"), value: values.parentId ?? "",
+                placeholder: i18n.text("organizationRoot"), options: selectableParents,
+                onPick: value => update("parentId", value || undefined) }} />
             </Field>
             <Field label={i18n.text("organizationSortOrder")} help={i18n.text("organizationSortOrderHelp")} error={errors.sortOrder} htmlFor="pi-org-sort"><Input id="pi-org-sort" type="number" min={-1_000_000} max={1_000_000} step={1} value={values.sortOrder} aria-invalid={Boolean(errors.sortOrder)} onChange={(event) => update("sortOrder", Number(event.target.value))} /></Field>
             </div>
@@ -350,8 +388,9 @@ function OrganizationEditor({ open, record, organizations, loadParentCandidates,
   );
 }
 
-function OrganizationDrawer({ item, i18n, mayUpdate, onClose, onEdit, onChangeStatus }: {
+function OrganizationDrawer({ item, tree, i18n, mayUpdate, onClose, onEdit, onChangeStatus }: {
   item?: OrganizationUnit;
+  tree: ReturnType<typeof organizationTree>;
   i18n: Translator;
   mayUpdate: boolean;
   onClose(): void;
@@ -364,9 +403,9 @@ function OrganizationDrawer({ item, i18n, mayUpdate, onClose, onEdit, onChangeSt
         <div className="pi-drawer-body">
           <OrganizationStatusBadge status={item.status} i18n={i18n} />
           <Definition label={i18n.text("organizationIdentifier")} value={item.organizationUnitId} code />
-          <Definition label={i18n.text("organizationType")} value={item.nodeType} />
-          <Definition label={i18n.text("organizationPath")} value={item.path} code />
-          <Definition label={i18n.text("organizationParent")} value={item.parentId ?? i18n.text("organizationRoot")} code={Boolean(item.parentId)} />
+          <Definition label={i18n.text("organizationType")} value={i18n.text(`unit_${item.nodeType}`)} />
+          <Definition label={i18n.text("organizationPath")} value={tree.paths.get(item.organizationUnitId) ?? item.name} />
+          <Definition label={i18n.text("organizationParent")} value={item.parentId ? tree.byId.get(item.parentId)?.name ?? item.parentId : i18n.text("organizationRoot")} />
           <Definition label={i18n.text("organizationDepth")} value={String(item.depth)} />
           <Definition label={i18n.text("organizationSortOrder")} value={String(item.sortOrder)} />
         </div>
@@ -376,12 +415,12 @@ function OrganizationDrawer({ item, i18n, mayUpdate, onClose, onEdit, onChangeSt
   );
 }
 
-function StatusDialog({ target, i18n, onClose, onConfirm }: { target?: OrganizationUnit; i18n: Translator; onClose(): void; onConfirm(): void }) {
+function StatusDialog({ target, path, i18n, onClose, onConfirm }: { target?: OrganizationUnit; path?: string; i18n: Translator; onClose(): void; onConfirm(): void }) {
   const enabling = target?.status === "disabled";
   return (
     <AlertDialog open={Boolean(target)} onOpenChange={(open) => { if (!open) onClose(); }}>
       {target ? <AlertDialogContent title={i18n.text(enabling ? "enableOrganizationTitle" : "disableOrganizationTitle")} description={i18n.text(enabling ? "enableOrganizationDescription" : "disableOrganizationDescription")}>
-        <div className="pi-impact-key"><Building2 aria-hidden="true" size={17} /><strong>{target.name}</strong><code>{target.code}</code><small>{target.path}</small></div>
+        <div className="pi-impact-key"><Building2 aria-hidden="true" size={17} /><strong>{target.name}</strong><code>{target.code}</code><small>{path}</small></div>
         <div className="pi-dialog-actions"><AlertDialogCancel asChild><Button>{i18n.text("cancel")}</Button></AlertDialogCancel><AlertDialogAction asChild><Button variant={enabling ? "primary" : "danger"} onClick={onConfirm}>{i18n.text(enabling ? "enableOrganization" : "disableOrganization")}</Button></AlertDialogAction></div>
       </AlertDialogContent> : null}
     </AlertDialog>
@@ -418,9 +457,6 @@ function validateOrganization(value: OrganizationUnitInput, i18n: Translator): P
   return errors;
 }
 
-function compareHierarchy(left: OrganizationUnit, right: OrganizationUnit): number {
-  return left.path.localeCompare(right.path) || left.sortOrder - right.sortOrder || left.name.localeCompare(right.name);
-}
 
 function organizationFailureMessage(failure: ApiFailure | undefined, i18n: Translator): string {
   if (!failure) return i18n.text("genericOrganizationError");

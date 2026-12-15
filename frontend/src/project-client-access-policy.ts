@@ -42,7 +42,7 @@ export interface AccessReviewItem {
   roleId: string;
   roleKey: string;
   riskLevel: "normal" | "elevated" | "privileged";
-  priority: "low" | "medium" | "high" | "critical";
+  priority: "normal" | "high" | "critical";
   priorityReasons: string[];
   permissionStates: AccessReviewPermissionState[];
   lastUsedAt?: number;
@@ -227,7 +227,7 @@ export function parseReviewItem(value: unknown): AccessReviewItem {
   if (!isRecord(value) || !required.every((key) => Object.prototype.hasOwnProperty.call(value, key)) || !Object.keys(value).every((key) => required.includes(key) || optional.includes(key)) ||
       !identifier.test(String(value.review_item_id ?? "")) || !identifier.test(String(value.review_id ?? "")) || !identifier.test(String(value.user_id ?? "")) ||
       !identifier.test(String(value.role_id ?? "")) || !identifier.test(String(value.role_key ?? "")) || !["normal", "elevated", "privileged"].includes(String(value.risk_level)) ||
-      !["low", "medium", "high", "critical"].includes(String(value.priority)) || !["pending", "completed"].includes(String(value.status)) ||
+      !["normal", "high", "critical"].includes(String(value.priority)) || !["pending", "completed"].includes(String(value.status)) ||
       !Number.isSafeInteger(value.version) || Number(value.version) < 1 || (value.priority_reasons !== undefined && !stringArray(value.priority_reasons, 64)) ||
       (value.permission_states !== undefined && (!Array.isArray(value.permission_states) || value.permission_states.length > 5_000))) invalidResponse();
   if (value.decision !== undefined && !["keep", "revoke", "reduce_scope", "set_expiry"].includes(String(value.decision))) invalidResponse();

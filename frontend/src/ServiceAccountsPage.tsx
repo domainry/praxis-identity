@@ -1,7 +1,10 @@
+import { useRoleLabels } from "./useRoleLabels";
+import { organizationChoices } from "./organizations";
+import { PageIntro } from "./components/PageIntro";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { AlertTriangle, Bot, CheckCircle2, ChevronLeft, ChevronRight, KeyRound, MoreHorizontal, Plus, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, Plus, RefreshCw, Search, X, Trash2 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, Badge, Button, Dialog, DialogContent, Field, Input, Select, SelectOption } from "./components/ui";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, Badge, Button, DEFAULT_PAGE_SIZE, Dialog, DialogContent, Field, Input, PaginationBar, RowActions, Select, SelectOption, type PageSizeOption, type RowAction } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 import {
@@ -48,13 +51,16 @@ export function ServiceAccountsPage({ host }: { host: PraxisIdentityHost }) {
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState<string>();
   const [cursorHistory, setCursorHistory] = useState<Array<string | undefined>>([]);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
   const [revision, setRevision] = useState(0);
   const [organizations, setOrganizations] = useState<OrganizationUnit[]>([]);
   const [selected, setSelected] = useState<ServiceAccount>();
   const [details, setDetails] = useState<DetailState>(emptyDetails);
+  const roleLabels = useRoleLabels(host, details.assignments, details.roles);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [roleOpen, setRoleOpen] = useState(false);
+  const [pendingRoleOpen, setPendingRoleOpen] = useState(false);
   const [statusAction, setStatusAction] = useState<{ account: ServiceAccount; next: ServiceAccountStatus; impact?: ServiceDisableImpact }>();
   const [revokeRoleTarget, setRevokeRoleTarget] = useState<ServiceRoleAssignment>();
   const [notice, setNotice] = useState<string>();
@@ -66,11 +72,11 @@ export function ServiceAccountsPage({ host }: { host: PraxisIdentityHost }) {
     setFailure(undefined);
     if (!mayRead) { setLoadState("denied"); setPage({ items: [], total: 0, hasNext: false }); return () => controller.abort(); }
     setLoadState("loading");
-    void client.list({ type: accountType, after: cursor, search, ...(status === "all" ? {} : { status }) }, controller.signal)
+    void client.list({ type: accountType, after: cursor, limit: pageSize, search, ...(status === "all" ? {} : { status }) }, controller.signal)
       .then((value) => { if (sequence === requestSequence.current && !controller.signal.aborted) { setPage(value); setLoadState("ready"); } })
       .catch((error: unknown) => { if (sequence !== requestSequence.current || controller.signal.aborted) return; const api = asFailure(error); setFailure(api); setLoadState(api.status === 403 ? "denied" : "error"); });
     return () => controller.abort();
-  }, [accountType, client, cursor, mayRead, revision, search, status]);
+  }, [accountType, client, cursor, mayRead, pageSize, revision, search, status]);
 
   useEffect(() => {
     if (!mayCreate) { setOrganizations([]); return; }
@@ -87,10 +93,16 @@ export function ServiceAccountsPage({ host }: { host: PraxisIdentityHost }) {
     const roles = mayAssignRole ? client.assignableRoles(selected.userId) : Promise.resolve([]);
     const effective = mayEffective ? client.effectiveAccess(selected.userId) : Promise.resolve(undefined);
     void Promise.all([assignments, roles, effective]).then(([assignmentResult, roleItems, effectiveResult]) => {
-      if (!cancelled) setDetails({ assignments: assignmentResult.items, roles: roleItems, ...(assignmentResult.schemaHash ? { schemaHash: assignmentResult.schemaHash } : {}), ...(effectiveResult ? { effective: effectiveResult } : {}) });
-    }).catch((error: unknown) => { if (!cancelled) setDetails({ ...emptyDetails, error: asFailure(error) }); }).finally(() => { if (!cancelled) setDetailsLoading(false); });
+      if (!cancelled) {
+        setDetails({ assignments: assignmentResult.items, roles: roleItems, ...(assignmentResult.schemaHash ? { schemaHash: assignmentResult.schemaHash } : {}), ...(effectiveResult ? { effective: effectiveResult } : {}) });
+        if (pendingRoleOpen && assignmentResult.schemaHash && selected.status === "active") {
+          setRoleOpen(true);
+          setPendingRoleOpen(false);
+        }
+      }
+    }).catch((error: unknown) => { if (!cancelled) { setDetails({ ...emptyDetails, error: asFailure(error) }); setPendingRoleOpen(false); } }).finally(() => { if (!cancelled) setDetailsLoading(false); });
     return () => { cancelled = true; };
-  }, [client, mayAssignRole, mayEffective, mayRoles, revision, selected]);
+  }, [client, mayAssignRole, mayEffective, mayRoles, pendingRoleOpen, revision, selected]);
 
   const organizationNames = useMemo(() => new Map(organizations.map((item) => [item.organizationUnitId, item.name])), [organizations]);
   const columns = useMemo<ColumnDef<ServiceAccount>[]>(() => [
@@ -99,8 +111,32 @@ export function ServiceAccountsPage({ host }: { host: PraxisIdentityHost }) {
     { id: "organization", header: i18n.text("memberOrganization"), cell: ({ row }) => row.original.organizationId ? organizationNames.get(row.original.organizationId) ?? row.original.organizationId : i18n.text("notAssigned") },
     { accessorKey: "status", header: i18n.text("status"), cell: ({ row }) => <AccountStatus status={row.original.status} i18n={i18n} /> },
     { accessorKey: "updatedAtMillis", header: i18n.text("updated"), cell: ({ getValue }) => <span className="pi-date">{i18n.date(Number(getValue()))}</span> },
-    { id: "actions", header: () => <span className="pi-sr-only">{i18n.text("actions")}</span>, cell: ({ row }) => <Button variant="ghost" className="pi-row-action" aria-label={i18n.text("serviceAccountDetails")} onClick={(event) => { event.stopPropagation(); setSelected(row.original); }}><MoreHorizontal size={18} /></Button> },
-  ], [i18n, organizationNames]);
+    {
+      id: "actions",
+      header: i18n.text("actions"),
+      cell: ({ row }) => {
+        const account = row.original;
+        const canChangeStatus = account.status === "active" ? mayDisable : mayEnable;
+        const actions: RowAction[] = [];
+        if (mayAssignRole && account.status === "active") {
+          actions.push({
+            key: "assignRole",
+            label: i18n.text("rowActionRoles"),
+            onSelect: () => { setPendingRoleOpen(true); setSelected(account); },
+          });
+        }
+        if (canChangeStatus) {
+          actions.push({
+            key: "status",
+            label: i18n.text(account.status === "active" ? "rowActionDisable" : "rowActionEnable"),
+            danger: account.status === "active",
+            onSelect: () => void prepareStatus(account),
+          });
+        }
+        return <RowActions actions={actions} moreLabel={i18n.text("moreActions")} />;
+      },
+    },
+  ], [i18n, mayAssignRole, mayDisable, mayEnable, organizationNames]);
   const table = useReactTable({ data: page.items, columns, getCoreRowModel: getCoreRowModel() });
 
   const refresh = () => setRevision((value) => value + 1);
@@ -113,17 +149,29 @@ export function ServiceAccountsPage({ host }: { host: PraxisIdentityHost }) {
 
   return (
     <main className="pi-page" lang={i18n.locale} data-product-list-page>
-      <header className="pi-page-header"><div><p className="pi-eyebrow">Praxis Identity</p><h1>{i18n.text("serviceAccountsTitle")}</h1><p className="pi-page-description">{i18n.text("serviceAccountsDescription")}</p></div><Button variant="primary" disabled={!mayCreate || organizations.length === 0} onClick={() => setCreateOpen(true)} data-product-list-editor-trigger="create"><Plus size={17} />{i18n.text("createServiceAccount")}</Button></header>
-      <section className="pi-authority"><ShieldCheck size={19} /><div><h2>{i18n.text("serviceAccountAuthorityTitle")}</h2><p>{i18n.text("serviceAccountAuthorityBody")}</p></div><span className="pi-read-only"><KeyRound size={14} />{i18n.text("noHumanPassword")}</span></section>
+      <header className="pi-page-header"><PageIntro title={i18n.text("serviceAccountsTitle")} description={i18n.text("serviceAccountsDescription")}
+          help={i18n.text("serviceAccountAuthorityTitle")} scope={i18n.text("noHumanPassword")}>
+          <p>{i18n.text("serviceAccountAuthorityBody")}</p>
+        </PageIntro><Button variant="primary" disabled={!mayCreate || organizations.length === 0} onClick={() => setCreateOpen(true)} data-product-list-editor-trigger="create"><Plus size={17} />{i18n.text("createServiceAccount")}</Button></header>
       {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 size={18} />{notice}<Button unstyled onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</Button></div> : null}
       {actionFailure ? <div className="pi-inline-error pi-page-error" role="alert"><AlertTriangle size={17} />{serviceFailure(actionFailure, i18n)}</div> : null}
-      <section className="pi-workspace" data-product-list-primary>
-        <div className="pi-account-tabs" role="tablist" aria-label={i18n.text("serviceAccountType")}>
-          <Button unstyled role="tab" aria-selected={accountType === "service"} onClick={() => selectType("service")}>{i18n.text("serviceAccountTypeService")}</Button>
-          <Button unstyled role="tab" aria-selected={accountType === "automation"} onClick={() => selectType("automation")}>{i18n.text("serviceAccountTypeAutomation")}</Button>
+      <div data-praxis-tabs role="tablist" aria-label={i18n.text("serviceAccountType")}>
+          <Button unstyled role="tab" id="account-service" aria-controls="account-panel" tabIndex={accountType === "service" ? 0 : -1} aria-selected={accountType === "service"} onClick={() => selectType("service")}>{i18n.text("serviceAccountTypeService")}</Button>
+          <Button unstyled role="tab" id="account-automation" aria-controls="account-panel" tabIndex={accountType === "automation" ? 0 : -1} aria-selected={accountType === "automation"} onClick={() => selectType("automation")}>{i18n.text("serviceAccountTypeAutomation")}</Button>
         </div>
+      <section className="pi-workspace" data-product-list-primary id="account-panel" role="tabpanel" aria-labelledby={`account-${accountType}`}>
         <div className="pi-toolbar" data-product-list-query>
-          <form className="pi-search" onSubmit={applySearch}><Search size={16} /><Input unstyled value={searchInput} maxLength={256} onChange={(event) => setSearchInput(event.target.value)} placeholder={i18n.text("serviceAccountSearchPlaceholder")} aria-label={i18n.text("serviceAccountSearchLabel")} /></form>
+          <form className="pi-search" role="search" onSubmit={applySearch}>
+            <Input unstyled value={searchInput} maxLength={256} onChange={(event) => setSearchInput(event.target.value)}
+              placeholder={i18n.text("serviceAccountSearchPlaceholder")} aria-label={i18n.text("serviceAccountSearchLabel")} />
+            {searchInput || search ? <Button unstyled type="button" aria-label={i18n.text("clearSearch")} onClick={() => {
+              setSearchInput("");
+              setSearch("");
+              setCursor(undefined);
+              setCursorHistory([]);
+            }}><X size={15} aria-hidden="true" /></Button> : null}
+            <Button unstyled type="submit" aria-label={i18n.text("submitSearch")}><Search size={16} aria-hidden="true" /></Button>
+          </form>
           <label className="pi-filter"><span>{i18n.text("status")}</span><Select value={status} onChange={(event) => { setStatus(event.target.value as typeof status); setCursor(undefined); setCursorHistory([]); }}><SelectOption value="all">{i18n.text("allStatuses")}</SelectOption><SelectOption value="active">{i18n.text("active")}</SelectOption><SelectOption value="disabled">{i18n.text("memberDisabledStatus")}</SelectOption></Select></label>
           <span className="pi-current-page">{i18n.text("serviceAccountCount", { visible: page.items.length, total: page.total })}</span>
           <Button variant="ghost" onClick={refresh}><RefreshCw size={16} />{i18n.text("refresh")}</Button>
@@ -133,16 +181,40 @@ export function ServiceAccountsPage({ host }: { host: PraxisIdentityHost }) {
           {loadState === "denied" ? <PageState title={i18n.text("serviceAccountsForbidden")} danger /> : null}
           {loadState === "error" ? <PageState title={serviceFailure(failure, i18n)} danger /> : null}
           {loadState === "ready" && page.items.length === 0 ? <PageState title={search || status !== "all" ? i18n.text("serviceAccountNoMatchesTitle") : i18n.text("serviceAccountEmptyTitle")} body={search || status !== "all" ? i18n.text("serviceAccountNoMatchesBody") : i18n.text("serviceAccountEmptyBody")} /> : null}
-          {loadState === "ready" && page.items.length > 0 ? <><table className="pi-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.id} tabIndex={0} onClick={() => setSelected(row.original)} onKeyDown={(event) => { if (event.key === "Enter") setSelected(row.original); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-card-list">{page.items.map((account) => <Button unstyled className="pi-account-card" key={account.userId} onClick={() => setSelected(account)}><span><strong>{account.name}</strong><small>{account.email}</small></span><AccountStatus status={account.status} i18n={i18n} /></Button>)}</div></> : null}
+          {loadState === "ready" && page.items.length > 0 ? <><table className="pi-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.id} tabIndex={0} onClick={() => setSelected((current) => (current?.userId === row.original.userId ? undefined : row.original))} onKeyDown={(event) => { if (event.key === "Enter") setSelected((current) => (current?.userId === row.original.userId ? undefined : row.original)); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-card-list">{page.items.map((account) => <Button unstyled className="pi-account-card" key={account.userId} onClick={() => setSelected(account)}><span><strong>{account.name}</strong><small>{account.email}</small></span><AccountStatus status={account.status} i18n={i18n} /></Button>)}</div></> : null}
         </div>
-        <div className="pi-pagination"><Button variant="ghost" disabled={cursorHistory.length === 0} onClick={() => { const history = [...cursorHistory]; setCursor(history.pop()); setCursorHistory(history); }}><ChevronLeft size={16} />{i18n.text("previousPage")}</Button><Button variant="ghost" disabled={!page.hasNext || !page.nextCursor} onClick={() => { setCursorHistory((value) => [...value, cursor]); setCursor(page.nextCursor); }}><ChevronRight size={16} />{i18n.text("nextPage")}</Button></div>
+        {loadState === "ready" ? (
+          <PaginationBar
+            page={cursorHistory.length + 1}
+            pageSize={pageSize}
+            itemCount={page.items.length}
+            total={page.total}
+            hasPrevious={cursorHistory.length > 0}
+            hasNext={Boolean(page.hasNext && page.nextCursor)}
+            i18n={i18n}
+            onPrevious={() => {
+              const history = [...cursorHistory];
+              setCursor(history.pop());
+              setCursorHistory(history);
+            }}
+            onNext={() => {
+              setCursorHistory((value) => [...value, cursor]);
+              setCursor(page.nextCursor);
+            }}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setCursor(undefined);
+              setCursorHistory([]);
+            }}
+          />
+        ) : null}
       </section>
 
       <Dialog open={selected !== undefined} onOpenChange={(open) => { if (!open) setSelected(undefined); }}><DialogContent kind="drawer" title={selected?.name ?? i18n.text("serviceAccountDetails")} description={selected?.email} closeLabel={i18n.text("close")}>
         {selected ? <div className="pi-service-drawer">
           <section className="pi-detail-section"><div className="pi-detail-grid"><Detail label={i18n.text("serviceAccountIdentifier")} value={selected.userId} /><Detail label={i18n.text("serviceAccountType")} value={i18n.text(selected.accountType === "service" ? "serviceAccountTypeService" : "serviceAccountTypeAutomation")} /><Detail label={i18n.text("memberOrganization")} value={selected.organizationId ? organizationNames.get(selected.organizationId) ?? selected.organizationId : i18n.text("notAssigned")} /><Detail label={i18n.text("status")} value={i18n.text(selected.status === "active" ? "active" : "memberDisabledStatus")} /></div><div className="pi-dialog-actions"><Button variant={selected.status === "active" ? "danger" : "secondary"} disabled={selected.status === "active" ? !mayDisable : !mayEnable} onClick={() => void prepareStatus(selected)}>{i18n.text(selected.status === "active" ? "disableServiceAccount" : "enableServiceAccount")}</Button></div></section>
           {detailsLoading ? <PageState title={i18n.text("serviceAccountDetailsLoading")} /> : details.error ? <div className="pi-inline-error"><AlertTriangle size={16} />{serviceFailure(details.error, i18n)}</div> : <>
-            <section className="pi-detail-section"><div className="pi-section-heading"><div><h3>{i18n.text("serviceRoles")}</h3><p>{i18n.text("serviceRolesHelp")}</p></div><Button disabled={!mayAssignRole || !details.schemaHash || selected.status !== "active"} onClick={() => setRoleOpen(true)}><Plus size={15} />{i18n.text("assignRole")}</Button></div>{details.assignments.length === 0 ? <p className="pi-muted">{i18n.text("noServiceRoles")}</p> : <div className="pi-role-chip-list">{details.assignments.map((assignment) => <span className="pi-role-chip" key={assignment.roleId}><span><strong>{assignment.roleId}</strong><small>{assignment.status ?? i18n.text("active")}</small></span>{mayRevokeRole ? <Button unstyled aria-label={i18n.text("revokeRole")} onClick={() => setRevokeRoleTarget(assignment)}><Trash2 size={14} /></Button> : null}</span>)}</div>}</section>
+            <section className="pi-detail-section"><div className="pi-section-heading"><span className="praxis-title"><h3>{i18n.text("serviceRoles")}</h3><praxis-tip label={i18n.text("serviceRoles")} text={i18n.text("serviceRolesHelp")} /></span><Button disabled={!mayAssignRole || !details.schemaHash || selected.status !== "active"} onClick={() => setRoleOpen(true)}><Plus size={15} />{i18n.text("assignRole")}</Button></div>{details.assignments.length === 0 ? <p className="pi-muted">{i18n.text("noServiceRoles")}</p> : <div className="pi-role-chip-list">{details.assignments.map((assignment) => <span className="pi-role-chip" key={assignment.roleId}><span><strong title={assignment.roleId}>{roleLabels.get(assignment.roleId) ?? assignment.roleId}</strong><small>{assignment.status ?? i18n.text("active")}</small></span>{mayRevokeRole ? <Button unstyled aria-label={i18n.text("revokeRole")} onClick={() => setRevokeRoleTarget(assignment)}><Trash2 size={14} /></Button> : null}</span>)}</div>}</section>
             <section className="pi-detail-section"><h3>{i18n.text("effectiveAccess")}</h3>{details.effective ? <div className="pi-effective-summary"><span>{i18n.text("effectiveRoleCount", { count: details.effective.roleKeys.length })}</span><span>{i18n.text("effectivePermissionCount", { count: details.effective.permissionKeys.length })}</span><span>{i18n.text("effectiveFieldCount", { count: details.effective.fieldAccessCount })}</span>{details.effective.authorizationRevision ? <code>{details.effective.authorizationRevision}</code> : null}</div> : <p className="pi-muted">{i18n.text("effectiveAccessUnavailable")}</p>}</section>
           </>}
         </div> : null}
@@ -158,7 +230,7 @@ export function ServiceAccountsPage({ host }: { host: PraxisIdentityHost }) {
 
 function ServiceAccountCreateDialog({ open, onOpenChange, organizations, type, i18n, onSave }: { open: boolean; onOpenChange(value: boolean): void; organizations: OrganizationUnit[]; type: ServiceAccountType; i18n: Translator; onSave(input: { name: string; email: string; accountType: ServiceAccountType; organizationId: string }): Promise<void> }) {
   const [name, setName] = useState(""); const [email, setEmail] = useState(""); const [accountType, setAccountType] = useState(type); const [organizationId, setOrganizationId] = useState(""); const [saving, setSaving] = useState(false); const [error, setError] = useState("");
-  useEffect(() => { if (open) { setName(""); setEmail(""); setAccountType(type); setOrganizationId(organizations[0]?.organizationUnitId ?? ""); setError(""); } }, [open, organizations, type]);
+  useEffect(() => { if (open) { setName(""); setEmail(""); setAccountType(type); setOrganizationId(organizations.length === 1 ? organizations[0]!.organizationUnitId : ""); setError(""); } }, [open, organizations, type]);
   const submit = async (event: FormEvent) => { event.preventDefault(); if (!plain(name, 1, 256) || !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email) || !organizationId) { setError(i18n.text("invalidServiceAccountForm")); return; } setSaving(true); try { await onSave({ name: name.trim(), email: email.trim(), accountType, organizationId }); } catch (cause) { setError(serviceFailure(asFailure(cause), i18n)); } finally { setSaving(false); } };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -168,7 +240,7 @@ function ServiceAccountCreateDialog({ open, onOpenChange, organizations, type, i
             <Field label={i18n.text("serviceAccountName")} htmlFor="service-name"><Input id="service-name" value={name} maxLength={256} onChange={(event) => setName(event.target.value)} /></Field>
             <Field label={i18n.text("serviceAccountEmail")} htmlFor="service-email"><Input id="service-email" type="email" value={email} maxLength={320} onChange={(event) => setEmail(event.target.value)} /></Field>
             <Field label={i18n.text("serviceAccountType")} htmlFor="service-type"><Select id="service-type" value={accountType} onChange={(event) => setAccountType(event.target.value as ServiceAccountType)}><SelectOption value="service">{i18n.text("serviceAccountTypeService")}</SelectOption><SelectOption value="automation">{i18n.text("serviceAccountTypeAutomation")}</SelectOption></Select></Field>
-            <Field label={i18n.text("memberOrganization")} htmlFor="service-org"><Select id="service-org" value={organizationId} onChange={(event) => setOrganizationId(event.target.value)}>{organizations.map((organization) => <SelectOption key={organization.organizationUnitId} value={organization.organizationUnitId}>{organization.name}</SelectOption>)}</Select></Field>
+            <Field label={i18n.text("memberOrganization")} htmlFor="service-org"><praxis-choice config={{ inputId: "service-org", label: i18n.text("memberOrganization"), value: organizationId, placeholder: i18n.text("selectOrganization"), options: organizationChoices(organizations), onPick: setOrganizationId }} /></Field>
             <div className="pi-warning"><AlertTriangle size={16} /><span>{i18n.text("serviceAccountNoPasswordWarning")}</span></div>
             {error ? <div className="pi-inline-error">{error}</div> : null}
           </div>
@@ -184,9 +256,9 @@ function ServiceAccountCreateDialog({ open, onOpenChange, organizations, type, i
 
 function RoleAssignDialog({ open, onOpenChange, roles, schemaHash, i18n, onSave }: { open: boolean; onOpenChange(value: boolean): void; roles: AssignableServiceRole[]; schemaHash?: string; i18n: Translator; onSave(input: { roleId: string; reason: string; validUntil?: string; schemaHash: string }): Promise<void> }) {
   const [roleId, setRoleId] = useState(""); const [reason, setReason] = useState(""); const [validUntil, setValidUntil] = useState(""); const [error, setError] = useState(""); const [saving, setSaving] = useState(false);
-  useEffect(() => { if (open) { setRoleId(roles[0]?.roleId ?? ""); setReason(""); setValidUntil(""); setError(""); } }, [open, roles]);
+  useEffect(() => { if (open) { setRoleId(""); setReason(""); setValidUntil(""); setError(""); } }, [open, roles]);
   const submit = async (event: FormEvent) => { event.preventDefault(); if (!roleId || !schemaHash || !plain(reason, 3, 512)) { setError(i18n.text("invalidServiceRoleForm")); return; } setSaving(true); try { await onSave({ roleId, reason: reason.trim(), schemaHash, ...(validUntil ? { validUntil: new Date(validUntil).toISOString() } : {}) }); } catch (cause) { setError(serviceFailure(asFailure(cause), i18n)); } finally { setSaving(false); } };
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent title={i18n.text("assignRoleTitle")} description={i18n.text("assignRoleDescription")} closeLabel={i18n.text("close")}><form className="pi-form" onSubmit={(event) => void submit(event)}><Field label={i18n.text("role")} htmlFor="service-role"><Select id="service-role" value={roleId} onChange={(event) => setRoleId(event.target.value)}>{roles.map((role) => <SelectOption key={role.roleId} value={role.roleId}>{role.label} ({role.key})</SelectOption>)}</Select></Field><Field label={i18n.text("roleValidUntil")} help={i18n.text("roleValidUntilHelp")} htmlFor="service-role-until"><Input id="service-role-until" type="datetime-local" value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></Field><Field label={i18n.text("businessReason")} htmlFor="service-role-reason"><Input id="service-role-reason" value={reason} maxLength={512} onChange={(event) => setReason(event.target.value)} /></Field>{error ? <div className="pi-inline-error">{error}</div> : null}<div className="pi-dialog-actions"><Button type="button" onClick={() => onOpenChange(false)}>{i18n.text("cancel")}</Button><Button type="submit" variant="primary" disabled={saving || roles.length === 0}>{i18n.text("assignRole")}</Button></div></form></DialogContent></Dialog>;
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent title={i18n.text("assignRoleTitle")} description={i18n.text("assignRoleDescription")} closeLabel={i18n.text("close")}><form className="pi-form" onSubmit={(event) => void submit(event)}><Field label={i18n.text("role")} htmlFor="service-role">{roles.length > 5 ? <praxis-choice config={{ inputId: "service-role", label: i18n.text("role"), value: roleId, options: roles.map(role => ({ value: role.roleId, label: role.label, detail: role.key })), onPick: setRoleId }} /> : <Select id="service-role" value={roleId} onChange={(event) => setRoleId(event.target.value)}><SelectOption value="">{i18n.text("pickRole")}</SelectOption>{roles.map((role) => <SelectOption key={role.roleId} value={role.roleId}>{role.label} ({role.key})</SelectOption>)}</Select>}</Field><Field label={i18n.text("roleValidUntil")} help={i18n.text("roleValidUntilHelp")} htmlFor="service-role-until"><Input id="service-role-until" type="datetime-local" value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></Field><Field label={i18n.text("businessReason")} htmlFor="service-role-reason"><Input id="service-role-reason" value={reason} maxLength={512} onChange={(event) => setReason(event.target.value)} /></Field>{error ? <div className="pi-inline-error">{error}</div> : null}<div className="pi-dialog-actions"><Button type="button" onClick={() => onOpenChange(false)}>{i18n.text("cancel")}</Button><Button type="submit" variant="primary" disabled={saving || !roleId}>{i18n.text("assignRole")}</Button></div></form></DialogContent></Dialog>;
 }
 
 function RoleRevokeDialog({ value, open, onCancel, onConfirm, i18n }: { value?: ServiceRoleAssignment; open: boolean; onCancel(): void; onConfirm(reason: string): Promise<void>; i18n: Translator }) { const [reason, setReason] = useState(""); const [error, setError] = useState(""); useEffect(() => { if (open) { setReason(""); setError(""); } }, [open]); return <AlertDialog open={open}><AlertDialogContent title={i18n.text("revokeRoleTitle")} description={i18n.text("revokeRoleDescription", { role: value?.roleId ?? "" })}><Field label={i18n.text("businessReason")} htmlFor="role-revoke-reason"><Input id="role-revoke-reason" value={reason} maxLength={512} onChange={(event) => setReason(event.target.value)} /></Field>{error ? <div className="pi-inline-error">{error}</div> : null}<div className="pi-dialog-actions"><AlertDialogCancel asChild><Button onClick={onCancel}>{i18n.text("cancel")}</Button></AlertDialogCancel><AlertDialogAction asChild><Button variant="danger" onClick={(event) => { event.preventDefault(); if (!plain(reason, 3, 512)) { setError(i18n.text("invalidServiceRoleForm")); return; } void onConfirm(reason).catch((cause) => setError(serviceFailure(asFailure(cause), i18n))); }}>{i18n.text("revokeRole")}</Button></AlertDialogAction></div></AlertDialogContent></AlertDialog>; }

@@ -2,11 +2,11 @@
   "schema": "praxis-console-source-module-v1",
   "module_key": "praxis-identity",
   "owner_service": "praxis-identity",
-  "version": "0.10.14",
+  "version": "0.10.29",
   "shell_contract_version": "praxis-console-shell-v1",
-  "frontend_entry": "/praxis/modules/praxis-identity/0.10.14/praxis-identity-module.v0.10.14.js",
-  "content_digest_sha256": "625b02d544da3edf57226457986873802ac72c933c850dac3c10dadf3f78b632",
-  "integrity": "sha256-YlsC1UTaPt9XImRXmGhzgCrHLJM8hQ2sPBDa3z94tjI=",
+  "frontend_entry": "/praxis/modules/praxis-identity/0.10.29/praxis-identity-module.v0.10.29.js",
+  "content_digest_sha256": "1d072431d9c4300c512e23833bb395b42ca9fbc4afc2c1d88471dce3f127f337",
+  "integrity": "sha256-HQckMdnEMAxRLiODO7OVtCyp+8SvwsHYhHHc4/En8zc=",
   "routes": [
     {
       "path": "/identity/workload-keys",
@@ -85,7 +85,7 @@
       "icon": "key-round",
       "labels": {
         "en-US": "Workload keys",
-        "zh-CN": "工作负载密钥",
+        "zh-CN": "服务签名密钥",
         "ja-JP": "ワークロードキー"
       },
       "required_capabilities": [
@@ -99,7 +99,7 @@
       "icon": "network",
       "labels": {
         "en-US": "Organizations",
-        "zh-CN": "组织管理",
+        "zh-CN": "组织架构",
         "ja-JP": "組織管理"
       },
       "required_capabilities": [
@@ -169,7 +169,7 @@
       "icon": "lock-keyhole",
       "labels": {
         "en-US": "Access governance",
-        "zh-CN": "访问治理",
+        "zh-CN": "权限检查与评审",
         "ja-JP": "アクセスガバナンス"
       },
       "required_capabilities": [
@@ -197,7 +197,7 @@
       "icon": "workflow",
       "labels": {
         "en-US": "Resource delegations",
-        "zh-CN": "资源委托",
+        "zh-CN": "工作区授权",
         "ja-JP": "リソース委任"
       },
       "required_capabilities": [

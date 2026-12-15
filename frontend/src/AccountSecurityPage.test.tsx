@@ -290,7 +290,7 @@ describe("AccountSecurityPage", () => {
   it("renders all three locales (en-US, zh-CN, ja-JP) cleanly without hardcoded fallbacks", async () => {
     const expectations: Array<{ locale: string; passkeyHeading: string; breakGlassHeading: string }> = [
       { locale: "en-US", passkeyHeading: "Passkeys (WebAuthn)", breakGlassHeading: "Break-glass recovery boundary" },
-      { locale: "zh-CN", passkeyHeading: "通行密钥（WebAuthn）", breakGlassHeading: "紧急 Break-glass 恢复边界" },
+      { locale: "zh-CN", passkeyHeading: "通行密钥", breakGlassHeading: "紧急恢复" },
       { locale: "ja-JP", passkeyHeading: "パスキー（WebAuthn）", breakGlassHeading: "緊急 Break-glass 復旧境界" },
     ];
 

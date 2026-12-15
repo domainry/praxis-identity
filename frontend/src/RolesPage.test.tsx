@@ -69,14 +69,14 @@ describe("RolesPage", () => {
     };
     render(<RolesPage host={host} />);
     await waitFor(() => assert.ok(screen.getAllByText("Reviewer").length > 0));
-    fireEvent.click(screen.getByRole("button", { name: "Role details: Reviewer" }));
-    await waitFor(() => assert.ok(screen.getByRole("button", { name: "Capabilities" })));
-    fireEvent.click(screen.getByRole("button", { name: "Capabilities" }));
+    fireEvent.click(screen.getAllByText("Reviewer")[0]!.closest("tr")!);
+    await waitFor(() => assert.ok(screen.getAllByRole("button", { name: "Capabilities" }).length > 0));
+    fireEvent.click(screen.getAllByRole("button", { name: "Capabilities" })[0]!);
     await waitFor(() => assert.ok(screen.getByText("Read projects")));
 
     const publish = screen.getByRole("button", { name: "Publish capabilities" }) as HTMLButtonElement;
     assert.equal(publish.disabled, true);
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Read projects" }));
     fireEvent.change(screen.getByLabelText("Business reason"), { target: { value: "Approved least-privilege access" } });
     assert.equal(publish.disabled, true);
     assert.equal(requests.some((request) => request.init?.method === "PUT"), false);

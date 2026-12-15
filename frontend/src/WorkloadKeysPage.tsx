@@ -1,17 +1,6 @@
+import { PageIntro } from "./components/PageIntro";
 import { type ColumnDef, type VisibilityState, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Columns3,
-  Info,
-  KeyRound,
-  MoreHorizontal,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-} from "lucide-react";
+import { AlertTriangle, CheckCircle2, Columns3, Info, KeyRound, RefreshCw, Search } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ApiFailure,
@@ -28,6 +17,7 @@ import {
   AlertDialogContent,
   Badge,
   Button,
+  DEFAULT_PAGE_SIZE,
   Dialog,
   DialogContent,
   DropdownMenu,
@@ -36,9 +26,13 @@ import {
   DropdownMenuTrigger,
   Field,
   Input,
+  PaginationBar,
+  RowActions,
   Select,
   SelectOption,
   Textarea,
+  type PageSizeOption,
+  type RowAction,
 } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
@@ -59,6 +53,7 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
   const [nextCursor, setNextCursor] = useState<string>();
   const [cursorHistory, setCursorHistory] = useState<Array<string | undefined>>([undefined]);
   const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"all" | DisplayStatus>("all");
   const [selected, setSelected] = useState<WorkloadKey>();
@@ -72,7 +67,7 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
   const detailsReturnFocus = useRef<HTMLElement | null>(null);
   const revokeReturnFocus = useRef<HTMLElement | null>(null);
 
-  const load = useCallback(async (cursor: string | undefined) => {
+  const load = useCallback(async (cursor: string | undefined, limit = pageSize) => {
     const sequence = ++requestSequence.current;
     setLoadState("loading");
     setFailure(undefined);
@@ -83,7 +78,7 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
       return;
     }
     try {
-      const page = await client.list(cursor);
+      const page = await client.list(cursor, limit);
       if (requestSequence.current !== sequence) return;
       setItems(page.items);
       setNextCursor(page.nextCursor);
@@ -94,11 +89,11 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
       setFailure(apiFailure);
       setLoadState(apiFailure.status === 403 ? "denied" : "error");
     }
-  }, [client, mayRead]);
+  }, [client, mayRead, pageSize]);
 
   useEffect(() => {
-    void load(cursorHistory[pageIndex]);
-  }, [cursorHistory, load, pageIndex]);
+    void load(cursorHistory[pageIndex], pageSize);
+  }, [cursorHistory, load, pageIndex, pageSize]);
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase(i18n.locale);
@@ -124,7 +119,7 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
 
   const openDetails = useCallback((item: WorkloadKey, trigger: HTMLElement) => {
     detailsReturnFocus.current = trigger;
-    setSelected(item);
+    setSelected((current) => (current?.keyId === item.keyId ? undefined : item));
   }, []);
 
   const closeDetails = () => {
@@ -169,20 +164,29 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
     },
     {
       id: "actions",
-      header: () => <span className="pi-sr-only">{i18n.text("actions")}</span>,
+      header: i18n.text("actions"),
       enableHiding: false,
-      cell: ({ row }) => (
-        <Button
-          variant="ghost"
-          className="pi-row-action"
-          aria-label={`${i18n.text("details")}: ${row.original.keyId}`}
-          onClick={(event) => { event.stopPropagation(); openDetails(row.original, event.currentTarget); }}
-        >
-          <MoreHorizontal aria-hidden="true" size={18} />
-        </Button>
-      ),
+      cell: ({ row }) => {
+        const key = row.original;
+        const actions: RowAction[] = [];
+        if (mayCreate && isUsableSource(key)) {
+          actions.push({ key: "rotate", label: i18n.text("rowActionRotate"), onSelect: () => openRotate(key) });
+        }
+        if (mayRevoke && key.status === "active") {
+          actions.push({
+            key: "revoke",
+            label: i18n.text("rowActionRevoke"),
+            danger: true,
+            onSelect: (trigger) => {
+              detailsReturnFocus.current = trigger;
+              openRevoke(key);
+            },
+          });
+        }
+        return <RowActions actions={actions} moreLabel={i18n.text("moreActions")} />;
+      },
     },
-  ], [i18n, openDetails]);
+  ], [i18n, mayCreate, mayRevoke, openDetails, openRotate]);
 
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({ subjectId: false });
   const table = useReactTable({ data: filtered, columns, state: { columnVisibility }, onColumnVisibilityChange: setColumnVisibility, getCoreRowModel: getCoreRowModel() });
@@ -204,25 +208,16 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
   return (
     <main className="pi-page" lang={i18n.locale} data-product-list-page>
       <header className="pi-page-header">
-        <div>
-          <p className="pi-eyebrow">Praxis Identity</p>
-          <h1>{i18n.text("pageTitle")}</h1>
-          <p className="pi-page-description">{i18n.text("pageDescription")}</p>
-        </div>
+        <PageIntro title={i18n.text("pageTitle")} description={i18n.text("pageDescription")}
+          help={i18n.text("authorityTitle")} scope={i18n.text("readOnly")}>
+          <p>{i18n.text("authorityBody")}</p>
+        </PageIntro>
         <Button ref={primaryAction} variant="primary" disabled={!mayCreate || activeSources.length === 0} onClick={() => openRotate()} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create">
           <KeyRound aria-hidden="true" size={17} />
           {i18n.text("rotateKey")}
         </Button>
       </header>
 
-      <section className="pi-authority" aria-labelledby="pi-authority-title">
-        <ShieldCheck aria-hidden="true" size={19} />
-        <div>
-          <h2 id="pi-authority-title">{i18n.text("authorityTitle")}</h2>
-          <p>{i18n.text("authorityBody")}</p>
-        </div>
-        <span className="pi-read-only"><Info aria-hidden="true" size={14} />{i18n.text("readOnly")}</span>
-      </section>
 
       {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><Button unstyled onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</Button></div> : null}
 
@@ -288,15 +283,23 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
           ) : null}
         </div>
 
-        {loadState === "ready" && items.length > 0 ? (
-          <footer className="pi-pagination">
-            <span>{i18n.text("visibleCount", { visible: filtered.length, loaded: items.length })}</span>
-            <div>
-              <Button variant="secondary" onClick={goPrevious} disabled={pageIndex === 0}><ChevronLeft aria-hidden="true" size={16} />{i18n.text("previousPage")}</Button>
-              <span>{i18n.text("pageNumber", { page: pageIndex + 1 })}</span>
-              <Button variant="secondary" onClick={goNext} disabled={!nextCursor}>{i18n.text("nextPage")}<ChevronRight aria-hidden="true" size={16} /></Button>
-            </div>
-          </footer>
+        {loadState === "ready" ? (
+          <PaginationBar
+            page={pageIndex + 1}
+            pageSize={pageSize}
+            itemCount={filtered.length}
+            hasPrevious={pageIndex > 0}
+            hasNext={Boolean(nextCursor)}
+            i18n={i18n}
+            onPrevious={goPrevious}
+            onNext={goNext}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setCursorHistory([undefined]);
+              setPageIndex(0);
+              setSelected(undefined);
+            }}
+          />
         ) : null}
       </section>
 
@@ -359,7 +362,7 @@ function RotateDialog({ open, onOpenChange, sources, preferred, client, i18n, on
 
   useEffect(() => {
     if (!open) return;
-    const source = preferred && sources.some((item) => sameKey(item, preferred)) ? preferred : sources[0];
+    const source = preferred && sources.some((item) => sameKey(item, preferred)) ? preferred : undefined;
     setValues({ ...emptyValues, sourceKeyId: source ? keyReference(source) : "" });
     setErrors({});
     setFailure(undefined);
@@ -412,9 +415,7 @@ function RotateDialog({ open, onOpenChange, sources, preferred, client, i18n, on
           <div className="pi-dialog-scroll" data-product-list-editor-scroll>
           {failure ? <InlineFailure failure={failure} i18n={i18n} /> : null}
           <Field label={i18n.text("sourceKey")} help={i18n.text("sourceKeyHelp")} error={errors.sourceKeyId} htmlFor="pi-source-key">
-            <Select id="pi-source-key" value={values.sourceKeyId} onChange={(event) => update("sourceKeyId", event.target.value)} aria-invalid={Boolean(errors.sourceKeyId)}>
-              {sources.map((item) => <SelectOption key={keyReference(item)} value={keyReference(item)}>{item.applicationKey} · {item.keyId}</SelectOption>)}
-            </Select>
+            <praxis-choice config={{ inputId: "pi-source-key", label: i18n.text("sourceKey"), value: values.sourceKeyId, options: sources.map(item => ({ value: keyReference(item), label: item.applicationKey + " · " + item.keyId })), onPick: id => update("sourceKeyId", id) }} />
           </Field>
           <Field label={i18n.text("newKeyId")} help={i18n.text("newKeyIdHelp")} error={errors.newKeyId} htmlFor="pi-new-key-id">
             <Input id="pi-new-key-id" value={values.newKeyId} onChange={(event) => update("newKeyId", event.target.value)} autoComplete="off" spellCheck={false} aria-invalid={Boolean(errors.newKeyId)} />

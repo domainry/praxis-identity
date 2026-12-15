@@ -1,7 +1,9 @@
+import { PageIntro } from "./components/PageIntro";
+import { RolePermissionTree } from "./components/RolePermissionTree";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { AlertTriangle, ChevronLeft, ChevronRight, Eye, MoreHorizontal, Pencil, Plus, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, Eye, Pencil, Plus, RefreshCw, Search, X, ShieldCheck, Trash2 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, Badge, Button, Checkbox, Dialog, DialogContent, Field, Input, Select, SelectOption, Textarea } from "./components/ui";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, Badge, Button, Checkbox, DEFAULT_PAGE_SIZE, Dialog, DialogContent, Field, Input, PaginationBar, RowActions, Select, SelectOption, Textarea, type PageSizeOption, type RowAction } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 import {
@@ -9,7 +11,6 @@ import {
   roleClient,
   roleAssignmentModes,
   roleAudiences,
-  roleDataScopes,
   rolePermissions,
   roleRiskLevels,
   type PermissionCatalogItem,
@@ -44,6 +45,7 @@ export function RolesPage({ host }: { host: PraxisIdentityHost }) {
   const [scope, setScope] = useState<"all" | "global" | "tenant">("all");
   const [cursor, setCursor] = useState<string>();
   const [history, setHistory] = useState<Array<string | undefined>>([]);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<RoleDetail>();
   const [detailLoading, setDetailLoading] = useState(false);
@@ -63,7 +65,7 @@ export function RolesPage({ host }: { host: PraxisIdentityHost }) {
     }
     setState("loading");
     setFailure(undefined);
-    void client.list({ after: cursor, search }, controller.signal).then((value) => {
+    void client.list({ after: cursor, limit: pageSize, search }, controller.signal).then((value) => {
       if (!controller.signal.aborted && current === sequence.current) {
         setPage(value);
         setState("ready");
@@ -75,14 +77,25 @@ export function RolesPage({ host }: { host: PraxisIdentityHost }) {
       setState(next.status === 403 ? "denied" : "error");
     });
     return () => controller.abort();
-  }, [client, cursor, mayRead, revision, search]);
+  }, [client, cursor, mayRead, pageSize, revision, search]);
 
   const visible = useMemo(() => scope === "all" ? page.items : page.items.filter((role) => role.scopeType === scope), [page.items, scope]);
   const openDetail = async (role: RoleSummary) => {
     if (!mayDetail) return;
     setDetailLoading(true);
     setActionFailure(undefined);
-    try { setSelected(await client.detail(role.roleId)); } catch (error) { setActionFailure(asFailure(error)); } finally { setDetailLoading(false); }
+    if (selected?.role.roleId === role.roleId) { setSelected(undefined); return; } try { setSelected(await client.detail(role.roleId)); } catch (error) { setActionFailure(asFailure(error)); } finally { setDetailLoading(false); }
+  };
+  const openRoleAction = async (role: RoleSummary, target: "edit" | "policy" | "remove") => {
+    if (!mayDetail) return;
+    setDetailLoading(true);
+    setActionFailure(undefined);
+    try {
+      const detail = await client.detail(role.roleId);
+      if (target === "edit") setEditing(detail);
+      else if (target === "policy") setPolicy(detail);
+      else await prepareDanger(detail);
+    } catch (error) { setActionFailure(asFailure(error)); } finally { setDetailLoading(false); }
   };
   const columns = useMemo<ColumnDef<RoleSummary>[]>(() => [
     { id: "role", header: i18n.text("role"), cell: ({ row }) => <span className="pi-role-name"><i aria-hidden="true"><ShieldCheck size={15} /></i><span><strong>{row.original.label}</strong><small>{row.original.description || row.original.key}</small></span></span> },
@@ -91,8 +104,45 @@ export function RolesPage({ host }: { host: PraxisIdentityHost }) {
     { id: "audience", header: i18n.text("roleAudience"), cell: ({ row }) => i18n.text(roleAudienceKey(row.original.audience)) },
     { id: "risk", header: i18n.text("roleRisk"), cell: ({ row }) => <Badge tone={row.original.riskLevel === "privileged" ? "danger" : row.original.riskLevel === "elevated" ? "warning" : "neutral"}>{i18n.text(roleRiskKey(row.original.riskLevel))}</Badge> },
     { id: "status", header: i18n.text("status"), cell: ({ row }) => <Badge tone={row.original.status === "active" ? "success" : "neutral"}>{i18n.text(row.original.status === "active" ? "active" : "roleDisabled")}</Badge> },
-    { id: "actions", header: () => <span className="pi-sr-only">{i18n.text("actions")}</span>, cell: ({ row }) => <Button variant="ghost" className="pi-row-action" disabled={!mayDetail} aria-label={`${i18n.text("roleDetails")}: ${row.original.label}`} onClick={(event) => { event.stopPropagation(); void openDetail(row.original); }}><MoreHorizontal aria-hidden="true" size={18} /></Button> },
-  ], [i18n, mayDetail]);
+    {
+      id: "actions",
+      header: i18n.text("actions"),
+      cell: ({ row }) => {
+        const role = row.original;
+        const mutable = role.scopeType === "tenant";
+        const actions: RowAction[] = [];
+        if (mayDetail && mayPolicy) {
+          actions.push({
+            key: "policy",
+            label: i18n.text("manageRolePolicy"),
+            ariaLabel: `${i18n.text("manageRolePolicy")}: ${role.label}`,
+            disabled: detailLoading,
+            onSelect: () => void openRoleAction(role, "policy"),
+          });
+        }
+        if (mayDetail && mutable && mayUpdate) {
+          actions.push({
+            key: "edit",
+            label: i18n.text("rowActionEdit"),
+            ariaLabel: `${i18n.text("editRole")}: ${role.label}`,
+            disabled: detailLoading,
+            onSelect: () => void openRoleAction(role, "edit"),
+          });
+        }
+        if (mayDetail && mutable && mayRemove && role.status === "active") {
+          actions.push({
+            key: "remove",
+            label: i18n.text("rowActionDisable"),
+            ariaLabel: `${i18n.text("disableRole")}: ${role.label}`,
+            danger: true,
+            disabled: detailLoading,
+            onSelect: () => void openRoleAction(role, "remove"),
+          });
+        }
+        return <RowActions actions={actions} moreLabel={i18n.text("moreActions")} />;
+      },
+    },
+  ], [detailLoading, i18n, mayDetail, mayPolicy, mayRemove, mayUpdate]);
   const table = useReactTable({ data: visible, columns, getCoreRowModel: getCoreRowModel() });
 
   const reset = () => { setCursor(undefined); setHistory([]); setRevision((value) => value + 1); };
@@ -127,26 +177,62 @@ export function RolesPage({ host }: { host: PraxisIdentityHost }) {
   };
 
   return <main className="pi-page" lang={i18n.locale}>
-    <header className="pi-page-header"><div><p className="pi-eyebrow">Praxis Identity</p><h1>{i18n.text("rolesTitle")}</h1><p className="pi-page-description">{i18n.text("rolesDescription")}</p></div><Button variant="primary" disabled={!mayCreate} onClick={() => setEditing(null)} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined}><Plus size={17} />{i18n.text("createRole")}</Button></header>
-    <section className="pi-authority"><ShieldCheck size={19} /><div><h2>{i18n.text("roleAuthorityTitle")}</h2><p>{i18n.text("roleAuthorityBody")}</p></div><span className="pi-read-only">{i18n.text("leastPrivilege")}</span></section>
+    <header className="pi-page-header"><PageIntro title={i18n.text("rolesTitle")} description={i18n.text("rolesDescription")}
+          help={i18n.text("roleAuthorityTitle")} scope={i18n.text("leastPrivilege")}>
+          <p>{i18n.text("roleAuthorityBody")}</p>
+        </PageIntro><Button variant="primary" disabled={!mayCreate} onClick={() => setEditing(null)} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined}><Plus size={17} />{i18n.text("createRole")}</Button></header>
     {notice ? <div className="pi-notice pi-notice--success" role="status"><ShieldCheck size={18} /><span>{notice}</span><Button unstyled onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</Button></div> : null}
     {actionFailure ? <div className="pi-inline-error pi-page-error" role="alert"><AlertTriangle size={17} />{roleFailure(actionFailure, i18n)}</div> : null}
     <section className="pi-workspace">
-      <div className="pi-toolbar"><form className="pi-search" onSubmit={applySearch}><Search size={16} /><Input unstyled value={searchInput} maxLength={256} onChange={(event) => setSearchInput(event.target.value)} placeholder={i18n.text("roleSearchPlaceholder")} aria-label={i18n.text("roleSearchLabel")} /></form><label className="pi-filter"><span>{i18n.text("roleScope")}</span><Select value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><SelectOption value="all">{i18n.text("allRoleScopes")}</SelectOption><SelectOption value="tenant">{i18n.text("roleScopeTenant")}</SelectOption><SelectOption value="global">{i18n.text("roleScopeGlobal")}</SelectOption></Select></label><span className="pi-current-page">{i18n.text("roleCount", { visible: visible.length, total: page.total })}</span><Button variant="ghost" onClick={() => setRevision((value) => value + 1)} disabled={state === "loading"}><RefreshCw size={16} />{i18n.text("refresh")}</Button></div>
+      <div className="pi-toolbar"><form className="pi-search" role="search" onSubmit={applySearch}>
+            <Input unstyled value={searchInput} maxLength={256} onChange={(event) => setSearchInput(event.target.value)}
+              placeholder={i18n.text("roleSearchPlaceholder")} aria-label={i18n.text("roleSearchLabel")} />
+            {searchInput || search ? <Button unstyled type="button" aria-label={i18n.text("clearSearch")} onClick={() => {
+              setSearchInput("");
+              setSearch("");
+              setCursor(undefined);
+              setHistory([]);
+            }}><X size={15} aria-hidden="true" /></Button> : null}
+            <Button unstyled type="submit" aria-label={i18n.text("submitSearch")}><Search size={16} aria-hidden="true" /></Button>
+          </form><label className="pi-filter"><span>{i18n.text("roleScope")}</span><Select value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><SelectOption value="all">{i18n.text("allRoleScopes")}</SelectOption><SelectOption value="tenant">{i18n.text("roleScopeTenant")}</SelectOption><SelectOption value="global">{i18n.text("roleScopeGlobal")}</SelectOption></Select></label><span className="pi-current-page">{i18n.text("roleCount", { visible: visible.length, total: page.total })}</span><Button variant="ghost" onClick={() => setRevision((value) => value + 1)} disabled={state === "loading"}><RefreshCw size={16} />{i18n.text("refresh")}</Button></div>
       <div className="pi-table-region" aria-busy={state === "loading"}>{state === "loading" ? <RoleState title={i18n.text("rolesLoading")} /> : state === "denied" ? <RoleState kind="error" title={i18n.text("rolesForbidden")} /> : state === "error" ? <RoleState kind="error" title={failure ? roleFailure(failure, i18n) : i18n.text("genericRoleError")} action={<Button onClick={() => setRevision((value) => value + 1)}>{i18n.text("retry")}</Button>} /> : visible.length === 0 ? <RoleState title={search || scope !== "all" ? i18n.text("roleNoMatchesTitle") : i18n.text("roleEmptyTitle")} body={search || scope !== "all" ? i18n.text("roleNoMatchesBody") : i18n.text("roleEmptyBody")} /> : <><table className="pi-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.id} tabIndex={mayDetail ? 0 : -1} onClick={() => void openDetail(row.original)} onKeyDown={(event) => { if (event.key === "Enter") void openDetail(row.original); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table><div className="pi-mobile-list">{visible.map((role) => <Button unstyled className="pi-mobile-card" key={role.roleId} disabled={!mayDetail} onClick={() => void openDetail(role)}><span><strong>{role.label}</strong><Badge tone={role.riskLevel === "privileged" ? "danger" : role.riskLevel === "elevated" ? "warning" : "neutral"}>{i18n.text(roleRiskKey(role.riskLevel))}</Badge></span><code>{role.key}</code><small>{i18n.text(role.scopeType === "tenant" ? "roleScopeTenant" : "roleScopeGlobal")} · {i18n.text(roleAudienceKey(role.audience))}</small></Button>)}</div></>}</div>
-      <footer className="pi-pagination"><Button variant="ghost" disabled={state === "loading" || history.length === 0} onClick={() => { const copy = [...history]; setCursor(copy.pop()); setHistory(copy); }}><ChevronLeft size={16} />{i18n.text("previousPage")}</Button><Button variant="ghost" disabled={state === "loading" || !page.hasNext || !page.nextCursor} onClick={() => { setHistory((value) => [...value, cursor]); setCursor(page.nextCursor); }}>{i18n.text("nextPage")}<ChevronRight size={16} /></Button></footer>
+      {state === "ready" ? (
+        <PaginationBar
+          page={history.length + 1}
+          pageSize={pageSize}
+          itemCount={visible.length}
+          total={page.total}
+          hasPrevious={history.length > 0}
+          hasNext={Boolean(page.hasNext && page.nextCursor)}
+          i18n={i18n}
+          onPrevious={() => {
+            const copy = [...history];
+            setCursor(copy.pop());
+            setHistory(copy);
+          }}
+          onNext={() => {
+            setHistory((value) => [...value, cursor]);
+            setCursor(page.nextCursor);
+          }}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setCursor(undefined);
+            setHistory([]);
+          }}
+        />
+      ) : null}
     </section>
 
     <Dialog open={Boolean(selected)} onOpenChange={(open) => { if (!open) setSelected(undefined); }}>{selected ? <DialogContent kind="drawer" title={selected.role.label} description={selected.role.description || selected.role.key} closeLabel={i18n.text("close")}><RoleDrawer detail={selected} i18n={i18n} mutable={selected.role.scopeType === "tenant"} mayUpdate={mayUpdate} mayRemove={mayRemove} mayPolicy={mayPolicy} onEdit={() => { setEditing(selected); setSelected(undefined); }} onPolicy={() => { setPolicy(selected); setSelected(undefined); }} onRemove={() => void prepareDanger(selected)} /></DialogContent> : null}</Dialog>
     {detailLoading ? <div className="pi-busy-toast" role="status">{i18n.text("roleDetailsLoading")}</div> : null}
     <Dialog open={editing !== undefined} onOpenChange={(open) => { if (!open) setEditing(undefined); }}>{editing !== undefined ? <DialogContent title={editing ? i18n.text("editRole") : i18n.text("createRole")} description={i18n.text("roleEditorDescription")} closeLabel={i18n.text("close")}><RoleEditor detail={editing} i18n={i18n} onCancel={() => setEditing(undefined)} onSave={saveRole} /></DialogContent> : null}</Dialog>
-    <Dialog open={Boolean(policy)} onOpenChange={(open) => { if (!open) setPolicy(undefined); }}>{policy ? <DialogContent kind="wide" title={`${policy.role.label} · ${i18n.text("roleCapabilities")}`} description={i18n.text("rolePolicyDescription")} closeLabel={i18n.text("close")}><RolePolicy detail={policy} client={client} host={host} i18n={i18n} mutable={policy.role.scopeType === "tenant"} onClose={() => setPolicy(undefined)} onPublished={() => { setPolicy(undefined); setSelected(undefined); setNotice(i18n.text("rolePolicySaved")); reset(); }} /></DialogContent> : null}</Dialog>
+    <Dialog open={Boolean(policy)} onOpenChange={(open) => { if (!open) setPolicy(undefined); }}>{policy ? <DialogContent kind="wide" editor="edit" title={`${policy.role.label} · ${i18n.text("roleCapabilities")}`} description={i18n.text("rolePolicyDescription")} closeLabel={i18n.text("close")}><RolePolicy detail={policy} client={client} host={host} i18n={i18n} mutable={policy.role.scopeType === "tenant"} onClose={() => setPolicy(undefined)} onPublished={() => { setPolicy(undefined); setSelected(undefined); setNotice(i18n.text("rolePolicySaved")); reset(); }} /></DialogContent> : null}</Dialog>
     <AlertDialog open={Boolean(danger)} onOpenChange={(open) => { if (!open) setDanger(undefined); }}>{danger ? <AlertDialogContent title={i18n.text("disableRoleTitle")} description={i18n.text("disableRoleDescription")}><div className="pi-role-impact"><strong>{danger.detail.role.label}</strong><span>{i18n.text("roleImpactUsers", { count: danger.impact.affectedUserCount })}</span><span>{i18n.text("roleImpactRisk", { count: danger.impact.highRiskCapabilities.length })}</span></div><Field label={i18n.text("businessReason")} htmlFor="role-disable-reason"><Input id="role-disable-reason" maxLength={512} value={danger.reason} onChange={(event) => setDanger({ ...danger, reason: event.target.value })} /></Field><div className="pi-dialog-actions"><AlertDialogCancel asChild><Button>{i18n.text("cancel")}</Button></AlertDialogCancel><AlertDialogAction asChild><Button variant="danger" disabled={!validReason(danger.reason)} onClick={() => void removeRole()}><Trash2 size={16} />{i18n.text("disableRole")}</Button></AlertDialogAction></div></AlertDialogContent> : null}</AlertDialog>
   </main>;
 }
 
 function RoleDrawer({ detail, i18n, mutable, mayUpdate, mayRemove, mayPolicy, onEdit, onPolicy, onRemove }: { detail: RoleDetail; i18n: Translator; mutable: boolean; mayUpdate: boolean; mayRemove: boolean; mayPolicy: boolean; onEdit(): void; onPolicy(): void; onRemove(): void }) {
-  return <><div className="pi-role-facts"><Fact label={i18n.text("roleKey")} value={detail.role.key} code /><Fact label={i18n.text("roleSource")} value={detail.role.sourceOwner} code /><Fact label={i18n.text("roleScope")} value={i18n.text(detail.role.scopeType === "tenant" ? "roleScopeTenant" : "roleScopeGlobal")} /><Fact label={i18n.text("roleAssignmentMode")} value={i18n.text(roleAssignmentKey(detail.role.assignmentMode))} /><Fact label={i18n.text("roleMembers")} value={String(detail.memberCount)} /><Fact label={i18n.text("roleCapabilities")} value={String(detail.definition.permissions.length)} /></div><div className="pi-role-policy-summary"><span>{i18n.text("roleFieldRules", { count: detail.definition.fieldPermissions.length })}</span><span>{i18n.text("roleGovernanceLinks", { sets: detail.permissionSetCount + detail.permissionSetGroupCount, guardrails: detail.guardrailCount, menus: detail.menuCount })}</span>{!mutable ? <p>{i18n.text("globalRoleReadOnly")}</p> : null}</div><div className="pi-dialog-actions"><Button disabled={!mayPolicy} onClick={onPolicy}><Eye size={16} />{i18n.text("manageRolePolicy")}</Button><Button disabled={!mutable || !mayUpdate} onClick={onEdit}><Pencil size={16} />{i18n.text("editRole")}</Button><Button variant="danger" disabled={!mutable || !mayRemove || detail.role.status !== "active"} onClick={onRemove}><Trash2 size={16} />{i18n.text("disableRole")}</Button></div></>;
+  return <><div className="pi-drawer-body pi-drawer-body--flush"><div className="pi-role-facts"><Fact label={i18n.text("roleKey")} value={detail.role.key} code /><Fact label={i18n.text("roleSource")} value={detail.role.sourceOwner} code /><Fact label={i18n.text("roleScope")} value={i18n.text(detail.role.scopeType === "tenant" ? "roleScopeTenant" : "roleScopeGlobal")} /><Fact label={i18n.text("roleAssignmentMode")} value={i18n.text(roleAssignmentKey(detail.role.assignmentMode))} /><Fact label={i18n.text("roleMembers")} value={String(detail.memberCount)} /><Fact label={i18n.text("roleCapabilities")} value={String(detail.definition.permissions.length)} /></div><div className="pi-role-policy-summary"><span>{i18n.text("roleFieldRules", { count: detail.definition.fieldPermissions.length })}</span><span>{i18n.text("roleGovernanceLinks", { sets: detail.permissionSetCount + detail.permissionSetGroupCount, guardrails: detail.guardrailCount, menus: detail.menuCount })}</span>{!mutable ? <p>{i18n.text("globalRoleReadOnly")}</p> : null}</div></div><div className="pi-drawer-actions"><Button disabled={!mayPolicy} onClick={onPolicy}><Eye size={16} />{i18n.text("manageRolePolicy")}</Button><Button disabled={!mutable || !mayUpdate} onClick={onEdit}><Pencil size={16} />{i18n.text("editRole")}</Button><Button variant="danger" disabled={!mutable || !mayRemove || detail.role.status !== "active"} onClick={onRemove}><Trash2 size={16} />{i18n.text("disableRole")}</Button></div></>;
 }
 
 function RoleEditor({ detail, i18n, onCancel, onSave }: { detail: RoleDetail | null; i18n: Translator; onCancel(): void; onSave(input: RoleCreateInput): Promise<void> }) {
@@ -221,14 +307,99 @@ function RolePolicy({ detail, client, host, i18n, mutable, onClose, onPublished 
     } finally { setBusy(false); }
   };
   const updateGrant = (key: string, checked: boolean, scope: RoleDataScope = "all") => { if (fieldsChanged) return; invalidateImpact(); setGrants((current) => checked ? [...current.filter((item) => item.permissionKey !== key), { permissionKey: key, dataScope: scope }].sort((left, right) => left.permissionKey.localeCompare(right.permissionKey)) : current.filter((item) => item.permissionKey !== key)); };
+  const updateGrantsMany = (keys: string[], checked: boolean) => {
+    if (fieldsChanged || keys.length === 0) return;
+    const keySet = new Set(keys);
+    invalidateImpact();
+    setGrants((current) => {
+      if (!checked) {
+        return current.filter((item) => !keySet.has(item.permissionKey));
+      }
+      const existing = new Map(current.map((item) => [item.permissionKey, item]));
+      for (const key of keys) {
+        if (!existing.has(key)) {
+          existing.set(key, { permissionKey: key, dataScope: "all" });
+        }
+      }
+      return [...existing.values()].sort((left, right) => left.permissionKey.localeCompare(right.permissionKey));
+    });
+  };
   const saveField = (value: RoleFieldGrant) => { if (grantsChanged) return; setFields((current) => { const next = [...current]; if (fieldEditor?.index === undefined) next.push(value); else next[fieldEditor.index] = value; return next.sort((left, right) => `${left.resource}.${left.field}`.localeCompare(`${right.resource}.${right.field}`)); }); setFieldEditor(undefined); invalidateImpact(); };
-  return <div className="pi-role-policy">{!mutable ? <div className="pi-role-readonly"><ShieldCheck size={16} />{i18n.text("globalRoleReadOnly")}</div> : null}<div className="pi-role-policy-meta"><span>Schema Hash</span><code title={schemaHash}>{schemaHash.slice(0, 16)}…</code></div>{loading ? <RoleState title={i18n.text("rolePolicyLoading")} /> : <><form className="pi-search pi-role-search" onSubmit={(event) => event.preventDefault()}><Search size={16} /><Input unstyled value={query} onChange={(event) => setQuery(event.target.value)} placeholder={i18n.text("capabilitySearchPlaceholder")} /></form><section className="pi-policy-section"><header><div><h3>{i18n.text("functionalPermissions")}</h3><p>{i18n.text("functionalPermissionsHelp")}</p></div><span>{i18n.text("selectedCapabilities", { count: grants.length })}</span></header><div className="pi-permission-list">{visible.map((item) => { const scope = selected.get(item.key); return <div className={scope ? "pi-permission-row is-selected" : "pi-permission-row"} key={item.key}><label><Checkbox disabled={!mayPublishGrants || fieldsChanged} checked={Boolean(scope)} onChange={(event) => updateGrant(item.key, event.target.checked)} /><span><strong>{item.label}</strong><small>{item.description || `${item.resourceLabel} · ${item.actionLabel}`}</small><code>{item.key}</code></span></label><Select aria-label={`${item.key} Data Scope`} disabled={!scope || !mayPublishGrants || fieldsChanged} value={scope ?? "all"} onChange={(event) => updateGrant(item.key, true, event.target.value as RoleDataScope)}>{roleDataScopes.map((value) => <SelectOption key={value} value={value}>{i18n.text(dataScopeKey(value))}</SelectOption>)}</Select></div>; })}</div></section><section className="pi-policy-section"><header><div><h3>{i18n.text("fieldPermissions")}</h3><p>{i18n.text("fieldPermissionsHelp")}</p></div><Button disabled={!mayPublishFields || grantsChanged} onClick={() => setFieldEditor({ value: { resource: "", field: "", visible: true, editable: false, masked: false } })}><Plus size={15} />{i18n.text("addFieldRule")}</Button></header><div className="pi-field-rule-list">{fields.length ? fields.map((item, index) => <div key={`${item.resource}.${item.field}`}><code>{item.resource}.{item.field}</code><span>{item.visible ? i18n.text("fieldVisible") : i18n.text("fieldHidden")} · {item.editable ? i18n.text("fieldEditable") : i18n.text("fieldReadOnly")}{item.masked ? ` · ${i18n.text("fieldMasked")}` : ""}</span><Button variant="ghost" disabled={!mayPublishFields || grantsChanged} onClick={() => setFieldEditor({ index, value: item })}><Pencil size={14} /></Button><Button variant="ghost" disabled={!mayPublishFields || grantsChanged} onClick={() => { setFields((current) => current.filter((_, itemIndex) => itemIndex !== index)); invalidateImpact(); }}><Trash2 size={14} /></Button></div>) : <p>{i18n.text("noFieldRules")}</p>}</div></section></>}{mayImpact ? <section className="pi-role-impact-preview"><header><div><strong>{i18n.text("changeImpact")}</strong><span>{i18n.text("changeImpactHelp")}</span></div><Button disabled={loading || busy || !grantsChanged && !fieldsChanged || mixedChanges} onClick={() => void preview()}><ShieldCheck size={16} />{i18n.text(impactCurrent ? "refreshImpact" : "previewImpact")}</Button></header>{impactCurrent && impact ? <><div className="pi-impact-grid"><Fact label={i18n.text("affectedUsers")} value={String(impact.affectedUserCount)} /><Fact label={i18n.text("addedPermissions")} value={String(impact.addedPermissions.length)} /><Fact label={i18n.text("removedPermissions")} value={String(impact.removedPermissions.length)} /><Fact label={i18n.text("scopeChanges")} value={String(impact.scopeChanges.length)} /><Fact label={i18n.text("highRiskCapabilities")} value={String(impact.highRiskCapabilities.length)} /></div>{impact.scopeChanges.length ? <div className="pi-field-rule-list">{impact.scopeChanges.map((change) => <div key={change.permissionKey}><code>{change.permissionKey}</code><span>{scopeDescriptorLabel(change.before, i18n)} → {scopeDescriptorLabel(change.after, i18n)}</span></div>)}</div> : null}</> : <p className="pi-muted">{mixedChanges ? i18n.text("rolePolicyOneSection") : i18n.text("rolePolicyPreviewRequired")}</p>}</section> : <div className="pi-inline-error" role="alert"><AlertTriangle size={16} />{i18n.text("rolePolicyImpactRequired")}</div>}<Field label={i18n.text("businessReason")} htmlFor="policy-reason"><Input id="policy-reason" maxLength={512} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>{failure ? <div className="pi-inline-error" role="alert"><AlertTriangle size={16} />{roleFailure(failure, i18n)}</div> : null}<div className="pi-dialog-actions"><Button onClick={onClose}>{i18n.text("close")}</Button><Button disabled={!mayPublishFields || !fieldsChanged || grantsChanged || !impactCurrent || !validReason(reason) || busy} onClick={() => void publish("field_permissions")}>{i18n.text("publishFieldPermissions")}</Button><Button variant="primary" disabled={!mayPublishGrants || !grantsChanged || fieldsChanged || !impactCurrent || !validReason(reason) || busy} onClick={() => void publish("permissions")}>{i18n.text("publishCapabilities")}</Button></div><Dialog open={Boolean(fieldEditor)} onOpenChange={(open) => { if (!open) setFieldEditor(undefined); }}>{fieldEditor ? <DialogContent title={fieldEditor.index === undefined ? i18n.text("addFieldRule") : i18n.text("editFieldRule")} closeLabel={i18n.text("close")}><FieldEditor initial={fieldEditor.value} existing={fields.filter((_, index) => index !== fieldEditor.index)} i18n={i18n} onCancel={() => setFieldEditor(undefined)} onSave={saveField} /></DialogContent> : null}</Dialog></div>;
+  return (
+    <div className="pi-role-policy">
+      <div className="pi-role-policy-scroll">
+        {!mutable ? <div className="pi-role-readonly"><ShieldCheck size={16} />{i18n.text("globalRoleReadOnly")}</div> : null}
+        <div className="pi-role-policy-meta"><span>Schema Hash</span><code title={schemaHash}>{schemaHash.slice(0, 16)}…</code></div>
+        {loading ? <RoleState title={i18n.text("rolePolicyLoading")} /> : <>
+          <form className="pi-search pi-role-search" onSubmit={(event) => event.preventDefault()}>
+            <Search size={16} />
+            <Input unstyled value={query} onChange={(event) => setQuery(event.target.value)} placeholder={i18n.text("capabilitySearchPlaceholder")} />
+            {query ? <Button unstyled type="button" aria-label={i18n.text("clearSearch")} onClick={() => setQuery("")}><X size={15} aria-hidden="true" /></Button> : null}
+          </form>
+          <section className="pi-policy-section">
+            <header>
+              <div className="praxis-title"><h3>{i18n.text("functionalPermissions")}</h3><praxis-tip label={i18n.text("functionalPermissions")} text={i18n.text("functionalPermissionsHelp")} /></div>
+              <span>{i18n.text("selectedCapabilities", { count: grants.length })}</span>
+            </header>
+            <RolePermissionTree
+              catalog={catalog}
+              selected={selected}
+              query={query}
+              disabled={!mayPublishGrants || fieldsChanged}
+              i18n={i18n}
+              onToggleOne={(key, checked) => updateGrant(key, checked)}
+              onToggleMany={updateGrantsMany}
+              onChangeScope={(key, scope) => updateGrant(key, true, scope)}
+            />
+          </section>
+          <section className="pi-policy-section">
+            <header>
+              <div className="praxis-title"><h3>{i18n.text("fieldPermissions")}</h3><praxis-tip label={i18n.text("fieldPermissions")} text={i18n.text("fieldPermissionsHelp")} /></div>
+              <Button disabled={!mayPublishFields || grantsChanged} onClick={() => setFieldEditor({ value: { resource: "", field: "", visible: true, editable: false, masked: false } })}><Plus size={15} />{i18n.text("addFieldRule")}</Button>
+            </header>
+            <div className="pi-field-rule-list">
+              {fields.length ? fields.map((item, index) => <div key={`${item.resource}.${item.field}`}><code>{item.resource}.{item.field}</code><span>{item.visible ? i18n.text("fieldVisible") : i18n.text("fieldHidden")} · {item.editable ? i18n.text("fieldEditable") : i18n.text("fieldReadOnly")}{item.masked ? ` · ${i18n.text("fieldMasked")}` : ""}</span><Button variant="ghost" disabled={!mayPublishFields || grantsChanged} onClick={() => setFieldEditor({ index, value: item })}><Pencil size={14} /></Button><Button variant="ghost" disabled={!mayPublishFields || grantsChanged} onClick={() => { setFields((current) => current.filter((_, itemIndex) => itemIndex !== index)); invalidateImpact(); }}><Trash2 size={14} /></Button></div>) : <p>{i18n.text("noFieldRules")}</p>}
+            </div>
+          </section>
+        </>}
+        {mayImpact ? (
+          <section className="pi-role-impact-preview">
+            <header>
+              <div className="praxis-title"><strong>{i18n.text("changeImpact")}</strong><praxis-tip label={i18n.text("changeImpact")} text={i18n.text("changeImpactHelp")} /></div>
+              <Button disabled={loading || busy || (!grantsChanged && !fieldsChanged) || mixedChanges} onClick={() => void preview()}><ShieldCheck size={16} />{i18n.text(impactCurrent ? "refreshImpact" : "previewImpact")}</Button>
+            </header>
+            {impactCurrent && impact ? <>
+              <div className="pi-impact-grid">
+                <Fact label={i18n.text("affectedUsers")} value={String(impact.affectedUserCount)} />
+                <Fact label={i18n.text("addedPermissions")} value={String(impact.addedPermissions.length)} />
+                <Fact label={i18n.text("removedPermissions")} value={String(impact.removedPermissions.length)} />
+                <Fact label={i18n.text("scopeChanges")} value={String(impact.scopeChanges.length)} />
+                <Fact label={i18n.text("highRiskCapabilities")} value={String(impact.highRiskCapabilities.length)} />
+              </div>
+              {impact.scopeChanges.length ? <div className="pi-field-rule-list">{impact.scopeChanges.map((change) => <div key={change.permissionKey}><code>{change.permissionKey}</code><span>{scopeDescriptorLabel(change.before, i18n)} → {scopeDescriptorLabel(change.after, i18n)}</span></div>)}</div> : null}
+            </> : <p className="pi-muted">{mixedChanges ? i18n.text("rolePolicyOneSection") : i18n.text("rolePolicyPreviewRequired")}</p>}
+          </section>
+        ) : <div className="pi-inline-error" role="alert"><AlertTriangle size={16} />{i18n.text("rolePolicyImpactRequired")}</div>}
+        <Field label={i18n.text("businessReason")} htmlFor="policy-reason"><Input id="policy-reason" maxLength={512} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
+        {failure ? <div className="pi-inline-error" role="alert"><AlertTriangle size={16} />{roleFailure(failure, i18n)}</div> : null}
+      </div>
+      <div className="pi-dialog-actions pi-role-policy-footer">
+        <Button onClick={onClose}>{i18n.text("close")}</Button>
+        <Button disabled={!mayPublishFields || !fieldsChanged || grantsChanged || !impactCurrent || !validReason(reason) || busy} onClick={() => void publish("field_permissions")}>{i18n.text("publishFieldPermissions")}</Button>
+        <Button variant="primary" disabled={!mayPublishGrants || !grantsChanged || fieldsChanged || !impactCurrent || !validReason(reason) || busy} onClick={() => void publish("permissions")}>{i18n.text("publishCapabilities")}</Button>
+      </div>
+      <Dialog open={Boolean(fieldEditor)} onOpenChange={(open) => { if (!open) setFieldEditor(undefined); }}>{fieldEditor ? <DialogContent title={fieldEditor.index === undefined ? i18n.text("addFieldRule") : i18n.text("editFieldRule")} closeLabel={i18n.text("close")}><FieldEditor initial={fieldEditor.value} existing={fields.filter((_, index) => index !== fieldEditor.index)} i18n={i18n} onCancel={() => setFieldEditor(undefined)} onSave={saveField} /></DialogContent> : null}</Dialog>
+    </div>
+  );
 }
 function FieldEditor({ initial, existing, i18n, onCancel, onSave }: { initial: RoleFieldGrant; existing: RoleFieldGrant[]; i18n: Translator; onCancel(): void; onSave(value: RoleFieldGrant): void }) {
   const [value, setValue] = useState(initial);
+  const resources = [...new Set(existing.map(item => item.resource))];
+  const fields = [...new Set(existing.filter(item => item.resource !== value.resource).map(item => item.field))]
+    .filter(field => !existing.some(item => item.resource === value.resource && item.field === field));
   const duplicate = existing.some((item) => item.resource === value.resource.trim() && item.field === value.field.trim());
   const valid = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.resource.trim()) && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.field.trim()) && !duplicate;
-  return <div className="pi-form"><Field label={i18n.text("fieldResource")} htmlFor="field-resource"><Input id="field-resource" className="pi-code-input" maxLength={128} value={value.resource} onChange={(event) => setValue({ ...value, resource: event.target.value })} /></Field><Field label={i18n.text("fieldName")} htmlFor="field-name" error={duplicate ? i18n.text("duplicateFieldRule") : undefined}><Input id="field-name" className="pi-code-input" maxLength={128} value={value.field} onChange={(event) => setValue({ ...value, field: event.target.value })} /></Field><div className="pi-field-toggles"><label><Checkbox checked={value.visible} onChange={(event) => setValue({ ...value, visible: event.target.checked, editable: event.target.checked ? value.editable : false })} />{i18n.text("fieldVisible")}</label><label><Checkbox checked={value.editable} onChange={(event) => setValue({ ...value, editable: event.target.checked, visible: event.target.checked ? true : value.visible })} />{i18n.text("fieldEditable")}</label><label><Checkbox checked={value.masked} onChange={(event) => setValue({ ...value, masked: event.target.checked })} />{i18n.text("fieldMasked")}</label></div><div className="pi-dialog-actions"><Button onClick={onCancel}>{i18n.text("cancel")}</Button><Button variant="primary" disabled={!valid} onClick={() => onSave({ ...value, resource: value.resource.trim(), field: value.field.trim() })}>{i18n.text("saveFieldRule")}</Button></div></div>;
+  return <div className="pi-form"><Field label={i18n.text("fieldResource")} htmlFor="field-resource"><datalist id="pi-field-resources">{resources.map(resource => <option key={resource} value={resource} />)}</datalist><Input list="pi-field-resources" id="field-resource" className="pi-code-input" maxLength={128} value={value.resource} onChange={(event) => setValue({ ...value, resource: event.target.value })} /></Field><Field label={i18n.text("fieldName")} htmlFor="field-name" error={duplicate ? i18n.text("duplicateFieldRule") : undefined}><datalist id="pi-field-names">{fields.map(field => <option key={field} value={field} />)}</datalist><Input list="pi-field-names" id="field-name" className="pi-code-input" maxLength={128} value={value.field} onChange={(event) => setValue({ ...value, field: event.target.value })} /></Field><div className="pi-field-toggles"><label><Checkbox checked={value.visible} onChange={(event) => setValue({ ...value, visible: event.target.checked, editable: event.target.checked ? value.editable : false })} />{i18n.text("fieldVisible")}</label><label><Checkbox checked={value.editable} onChange={(event) => setValue({ ...value, editable: event.target.checked, visible: event.target.checked ? true : value.visible })} />{i18n.text("fieldEditable")}</label><label><Checkbox checked={value.masked} onChange={(event) => setValue({ ...value, masked: event.target.checked })} />{i18n.text("fieldMasked")}</label></div><div className="pi-dialog-actions"><Button onClick={onCancel}>{i18n.text("cancel")}</Button><Button variant="primary" disabled={!valid} onClick={() => onSave({ ...value, resource: value.resource.trim(), field: value.field.trim() })}>{i18n.text("saveFieldRule")}</Button></div></div>;
 }
 
 function Fact({ label, value, code = false }: { label: string; value: string; code?: boolean }) { return <div><span>{label}</span>{code ? <code>{value}</code> : <strong>{value}</strong>}</div>; }

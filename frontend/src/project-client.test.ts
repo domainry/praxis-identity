@@ -31,7 +31,7 @@ describe("workload key response boundary", () => {
 
   it("rejects malformed or oversized pages", () => {
     assert.throws(() => parsePage({ items: [{ ...responseKey, status: "unknown" }] }), /invalid_response/);
-    assert.throws(() => parsePage({ items: Array.from({ length: 51 }, () => responseKey) }), /invalid_response/);
+    assert.throws(() => parsePage({ items: Array.from({ length: 101 }, () => responseKey) }), /invalid_response/);
     assert.throws(() => parseWorkloadKey({ ...responseKey, public_key_thumbprint: "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }), /invalid_response/);
     assert.throws(() => parseWorkloadKey({ ...responseKey, authorization_revision: "<script>revision</script>" }), /invalid_response/);
     assert.throws(() => parseWorkloadKey({ ...responseKey, tenant_id: "tenant-a" }), /invalid_response/);

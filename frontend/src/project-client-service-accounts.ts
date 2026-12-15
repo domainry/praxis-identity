@@ -75,8 +75,10 @@ export function serviceAccountClient(host: PraxisIdentityHost) {
   const request = (path: string, init: RequestInit): Promise<Response> =>
     host.request({ audience: identityAudience, path, init: { ...init, headers: init.headers ?? { Accept: "application/json" } } });
   return {
-  async list(input: { type: ServiceAccountType; after?: string; search?: string; status?: ServiceAccountStatus }, signal?: AbortSignal): Promise<ServiceAccountPage> {
-    const query = new URLSearchParams({ type: input.type, limit: "50" });
+  async list(input: { type: ServiceAccountType; after?: string; limit?: number; search?: string; status?: ServiceAccountStatus }, signal?: AbortSignal): Promise<ServiceAccountPage> {
+    const limit = input.limit ?? 50;
+    if (!boundedInteger(limit, 1, 100)) throw new ApiFailure(400, "invalid_request");
+    const query = new URLSearchParams({ type: input.type, limit: String(limit) });
     if (input.after) query.set("after", input.after);
     if (input.search?.trim()) query.set("search", input.search.trim());
     if (input.status) query.set("status", input.status);

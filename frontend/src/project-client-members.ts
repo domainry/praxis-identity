@@ -158,8 +158,10 @@ const memberRequiredKeys = ["id", "user_id", "name", "email", "account_type", "r
 const memberOptionalKeys = ["given_name", "middle_name", "family_name", "name_prefix", "name_suffix", "native_name", "name_locale", "phone", "locale", "timezone", "org_id", "support_org_id", "manager_user_id", "worker_no", "worker_type", "work_status", "start_date", "end_date"] as const;
 
 export function memberClient(host: PraxisIdentityHost) {
-  const list = async (input: { after?: string; search?: string; status?: MemberStatus } = {}, signal?: AbortSignal): Promise<MemberPage> => {
-    const query = new URLSearchParams({ limit: "50" });
+  const list = async (input: { after?: string; limit?: number; search?: string; status?: MemberStatus } = {}, signal?: AbortSignal): Promise<MemberPage> => {
+    const limit = input.limit ?? 50;
+    if (!boundedInteger(limit, 1, 100)) throw new ApiFailure(400, "invalid_request");
+    const query = new URLSearchParams({ limit: String(limit) });
     if (input.after) query.set("after", input.after);
     if (input.search?.trim()) query.set("search", input.search.trim());
     if (input.status) query.set("status", input.status);
@@ -176,11 +178,13 @@ export function memberClient(host: PraxisIdentityHost) {
   async listActiveOptions(signal?: AbortSignal): Promise<Member[]> {
     const items: Member[] = [];
     let after: string | undefined;
+    const seen = new Set<string>();
     do {
       const page = await list({ ...(after ? { after } : {}), status: "active" }, signal);
       items.push(...page.items);
       if (!page.hasNext) return items.sort((left, right) => left.name.localeCompare(right.name));
-      if (!page.nextCursor || items.length >= 2_000) throw new ApiFailure(413, "member_options_exceeded");
+      if (!page.nextCursor || seen.has(page.nextCursor)) throw new ApiFailure(502, "invalid_response");
+      seen.add(page.nextCursor);
       after = page.nextCursor;
     } while (!signal?.aborted);
     throw new DOMException("The operation was aborted", "AbortError");

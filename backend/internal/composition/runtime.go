@@ -381,6 +381,9 @@ func Run(ctx context.Context, config Config) error {
 		trustedhttp.ManagementPermissionKeys(trustedManagementActions)...,
 	)
 	managementPermissionKeys = append(managementPermissionKeys, delegationhttp.ManagementPermissionKeys(delegationManagementActions)...)
+	if config.Environment == "development" {
+		managementPermissionKeys = append(managementPermissionKeys, "monitoring.expert_link.read", "monitoring.maintenance.manage")
+	}
 	if err := publishIdentityAdministratorRole(ctx, binding, managementPermissionKeys); err != nil {
 		return fmt.Errorf("publish Praxis Identity administrator role: %w", err)
 	}
@@ -455,7 +458,7 @@ func Run(ctx context.Context, config Config) error {
 		return fmt.Errorf("open Service Identity signer: %w", err)
 	}
 	monitoringProvider, err := monitoringbindings.NewProvider(
-		sourceMonitoringProvider, binding.Authentication(), config.IdentityTenant, monitoringRecorder,
+		databasehost.MonitoringSource{Provider: sourceMonitoringProvider, Host: database}, binding.Authentication(), config.IdentityTenant, monitoringRecorder,
 		config.ServiceTokenTTL, 1+len(config.PreviousRuntimePublicKeyFiles),
 	)
 	if err != nil {

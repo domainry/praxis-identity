@@ -9,6 +9,7 @@ export interface BrokerRequest {
 }
 
 export interface PraxisIdentityHost {
+  choices?: Partial<Record<"workspaces", import("./choice").ChoiceSource>>;
   locale: string;
   hasCapability(capability: string): boolean;
   request(input: BrokerRequest): Promise<Response>;

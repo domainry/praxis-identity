@@ -7,6 +7,10 @@ import { resourceDelegationPermissions } from "./project-client";
 import { ResourceDelegationsPage } from "./ResourceDelegationsPage";
 
 describe("ResourceDelegationsPage", () => {
+  class ChoiceField extends HTMLElement {
+    config!: React.JSX.IntrinsicElements["praxis-choice"]["config"];
+  }
+  window.customElements.define("praxis-choice", ChoiceField);
   it("loads only the low-sensitive projection and opens creation in a dialog", async () => {
     const request: PraxisIdentityHost["request"] = async () => new Response(JSON.stringify({ items: [{
       delegation_id: "delegation-1", actor_application_key: "agent-service-1", workspace_id: "workspace-1",
@@ -22,8 +26,14 @@ describe("ResourceDelegationsPage", () => {
     assert.equal(document.body.textContent?.includes("access_token"), false);
     fireEvent.click(screen.getByRole("button", { name: "New delegation" }));
     assert.ok(screen.getByRole("dialog", { name: "Create resource delegation" }));
-    assert.ok(screen.getByLabelText("Service account"));
-    assert.ok(screen.getByLabelText("Workspace"));
+    const [actor, workspace] = document.querySelectorAll<ChoiceField>("praxis-choice");
+    assert.ok(actor && workspace);
+    assert.equal(actor.config.label, "Service account");
+    assert.equal(actor.config.inputId, "delegation-actor");
+    assert.equal(typeof actor.config.load, "function");
+    assert.equal(workspace.config.label, "Workspace");
+    assert.equal(workspace.config.inputId, "delegation-workspace");
+    assert.equal(workspace.config.custom, true);
   });
 
   it("does not call the broker without read capability", async () => {
@@ -34,7 +44,7 @@ describe("ResourceDelegationsPage", () => {
       request: async () => { calls += 1; throw new Error("unexpected request"); },
     };
     render(<ResourceDelegationsPage host={host} />);
-    await waitFor(() => assert.ok(screen.getByText("当前主体没有读取资源委托的权限。")));
+    await waitFor(() => assert.ok(screen.getByText("当前账号没有查看工作区授权的权限。")));
     assert.equal(calls, 0);
   });
 });
