@@ -1907,7 +1907,7 @@ function _2(e) {
   return {
     async providers(s) {
       const o = await i(`${_a}/providers`, { method: "GET", headers: { Accept: "application/json" }, signal: s }), c = await De(o, 512 * 1024);
-      return (!Array.isArray(c) || c.length > 100) && An(), c.map(gw).filter((d) => d.type === "oidc" || d.type === "saml");
+      return (!Array.isArray(c) || c.length > 100) && An(), c.map(gw).filter((d) => d.type === "oidc" || d.type === "saml" || d.type === "ldap");
     },
     async providerCheck(s, o) {
       xw(s);
@@ -1974,7 +1974,7 @@ function _2(e) {
   };
 }
 function gw(e) {
-  (!Ms(e) || !Object.keys(e).every((s) => w2.has(s)) || !py.test(String(e.key ?? "")) || !Xn(e.label, 1, 120) || e.type !== "oidc" && e.type !== "saml" || typeof e.enabled != "boolean" || e.client_secret_configured !== void 0 && typeof e.client_secret_configured != "boolean" || !fy(e.revision) || e.auto_create_users !== void 0 && typeof e.auto_create_users != "boolean" || e.role_mappings !== void 0 && (!Array.isArray(e.role_mappings) || e.role_mappings.length > 64)) && An();
+  (!Ms(e) || !Object.keys(e).every((s) => w2.has(s)) || !py.test(String(e.key ?? "")) || !Xn(e.label, 1, 120) || e.type !== "oidc" && e.type !== "saml" && e.type !== "ldap" || typeof e.enabled != "boolean" || e.client_secret_configured !== void 0 && typeof e.client_secret_configured != "boolean" || !fy(e.revision) || e.auto_create_users !== void 0 && typeof e.auto_create_users != "boolean" || e.role_mappings !== void 0 && (!Array.isArray(e.role_mappings) || e.role_mappings.length > 64)) && An();
   const i = Array.isArray(e.role_mappings) ? e.role_mappings.map(C2) : [];
   return {
     key: e.key,

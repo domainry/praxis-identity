@@ -39,7 +39,7 @@ type ssoProviderOwnerProjection struct {
 func (value ssoProviderOwnerProjection) project() (ssoProviderProjection, bool) {
 	result := value.ssoProviderProjection
 	if !ssoProviderKeyPattern.MatchString(result.Key) || !boundedManagementPlainText(result.Label, 1, 120) ||
-		(result.Type != "oidc" && result.Type != "saml") || result.Revision == nil || *result.Revision < 0 ||
+		(result.Type != "oidc" && result.Type != "saml" && result.Type != "ldap") || result.Revision == nil || *result.Revision < 0 ||
 		len(value.RoleMappings) > 64 {
 		return ssoProviderProjection{}, false
 	}
@@ -150,7 +150,7 @@ func serveProjectedSSOResponse(response http.ResponseWriter, request *http.Reque
 		if json.Unmarshal(body, &owners) == nil && owners != nil && len(owners) <= 100 {
 			providers := make([]ssoProviderProjection, 0, len(owners))
 			for _, owner := range owners {
-				if owner.Type != "oidc" && owner.Type != "saml" {
+				if owner.Type != "oidc" && owner.Type != "saml" && owner.Type != "ldap" {
 					continue
 				}
 				provider, ok := owner.project()

@@ -178,10 +178,19 @@ func requireSSOMutationHeader(response http.ResponseWriter, request *http.Reques
 
 func validSSOProviderMutation(providerKey string, value ssoProviderMutation, allowedOrigins map[string]bool) bool {
 	if !ssoProviderKeyPattern.MatchString(providerKey) || value.ExpectedRevision < 0 || !boundedManagementPlainText(value.Label, 1, 120) ||
-		(value.Type != "oidc" && value.Type != "saml") || !validSSOIssuer(value.Issuer) || !validSSOEndpoint(value.AuthURL) ||
+		(value.Type != "oidc" && value.Type != "saml" && value.Type != "ldap") ||
 		!validSSOOpaqueValue(value.ClientID, 1, 512) || !validSSOCallback(providerKey, value.RedirectURL, allowedOrigins) || value.AutoCreateUsers == nil ||
 		(value.DefaultRoleKey != "" && !organizationUnitIdentifier.MatchString(value.DefaultRoleKey)) || len(value.RoleMappings) > 64 {
 		return false
+	}
+	if value.Type == "ldap" {
+		if !validSSOLDAPEndpoint(value.Issuer) || !validSSOLDAPEndpoint(value.AuthURL) {
+			return false
+		}
+	} else {
+		if !validSSOIssuer(value.Issuer) || !validSSOEndpoint(value.AuthURL) {
+			return false
+		}
 	}
 	for _, mapping := range value.RoleMappings {
 		if !boundedManagementPlainText(mapping.Claim, 1, 512) || !boundedManagementPlainText(mapping.Match, 1, 512) || !organizationUnitIdentifier.MatchString(mapping.RoleKey) {
@@ -192,8 +201,20 @@ func validSSOProviderMutation(providerKey string, value ssoProviderMutation, all
 		return validSSOEndpoint(value.TokenURL) && (value.UserInfoURL == "" || validSSOEndpoint(value.UserInfoURL)) &&
 			validSSOSecret(value.ClientSecret, 8<<10) && validSSOScope(value.Scope)
 	}
+	if value.Type == "ldap" {
+		return value.TokenURL == "" && value.UserInfoURL == "" && value.Scope == "" &&
+			(value.ClientSecret == "" || validSSOSecret(value.ClientSecret, 8<<10))
+	}
 	return value.TokenURL == "" && value.UserInfoURL == "" && value.Scope == "" &&
 		(value.ClientSecret == "" || validSSOCertificateBundle(value.ClientSecret))
+}
+
+func validSSOLDAPEndpoint(value string) bool {
+	if value != strings.TrimSpace(value) || len(value) > 2_048 {
+		return false
+	}
+	parsed, err := url.Parse(value)
+	return err == nil && (parsed.Scheme == "ldaps" || parsed.Scheme == "ldap") && parsed.Host != "" && parsed.User == nil && parsed.Fragment == "" && validSSOEndpointHost(parsed.Hostname())
 }
 
 func validSSOIssuer(value string) bool {

@@ -160,7 +160,7 @@ export function ssoClient(host: PraxisIdentityHost) {
     const response = await request(`${basePath}/providers`, { method: "GET", headers: { Accept: "application/json" }, signal });
     const value = await responseJSON(response, 512 * 1024);
     if (!Array.isArray(value) || value.length > 100) invalidResponse();
-    return value.map(parseProvider).filter((item) => item.type === "oidc" || item.type === "saml");
+    return value.map(parseProvider).filter((item) => item.type === "oidc" || item.type === "saml" || item.type === "ldap");
   },
 
   async providerCheck(key: string, signal?: AbortSignal): Promise<SSOProviderCheck> {
@@ -229,7 +229,7 @@ export function ssoClient(host: PraxisIdentityHost) {
 
 export function parseProvider(value: unknown): SSOProvider {
   if (!isRecord(value) || !Object.keys(value).every((key) => providerAllowedKeys.has(key)) || !providerKey.test(String(value.key ?? "")) ||
-      !plainText(value.label, 1, 120) || (value.type !== "oidc" && value.type !== "saml") || typeof value.enabled !== "boolean" ||
+      !plainText(value.label, 1, 120) || (value.type !== "oidc" && value.type !== "saml" && value.type !== "ldap") || typeof value.enabled !== "boolean" ||
       (value.client_secret_configured !== undefined && typeof value.client_secret_configured !== "boolean") ||
       !nonNegativeInteger(value.revision) ||
       (value.auto_create_users !== undefined && typeof value.auto_create_users !== "boolean") ||
