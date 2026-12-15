@@ -2,11 +2,11 @@
   "schema": "praxis-console-source-module-v1",
   "module_key": "praxis-identity",
   "owner_service": "praxis-identity",
-  "version": "0.10.31",
+  "version": "0.10.32",
   "shell_contract_version": "praxis-console-shell-v1",
-  "frontend_entry": "/praxis/modules/praxis-identity/0.10.31/praxis-identity-module.v0.10.31.js",
-  "content_digest_sha256": "0eabd5eea1b74e761a8ffa8b44a7e087356c5eef87e0ced2634e1a330132307c",
-  "integrity": "sha256-DqvV7qG3TnYaj/qLRKfghzVsXu+H4M7SY04aMwEyMHw=",
+  "frontend_entry": "/praxis/modules/praxis-identity/0.10.32/praxis-identity-module.v0.10.32.js",
+  "content_digest_sha256": "80ecfd3078b4cc236ad2b144362a6fe36ea08a972eb7acec84fc359a4696fd23",
+  "integrity": "sha256-gOz9MHi0zCNq0rFENipv426gipcut6zshPw1mkaW/SM=",
   "routes": [
     {
       "path": "/identity/workload-keys",
