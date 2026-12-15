@@ -1,5 +1,11 @@
-import { CircleHelp } from "lucide-react";
-import React, { useId, useState, type ReactNode } from "react";
+import React, { type ReactNode } from "react";
+
+function extractText(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractText).filter(Boolean).join("\n");
+  if (React.isValidElement<{ children?: ReactNode }>(node)) return extractText(node.props.children);
+  return "";
+}
 
 export function PageIntro({ title, description, help, scope, children }: {
   title: string;
@@ -8,20 +14,12 @@ export function PageIntro({ title, description, help, scope, children }: {
   scope: string;
   children: ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const id = useId();
+  const details = extractText(children).trim();
+  const tipText = [description, scope, details].filter(Boolean).join("\n\n");
   return <div className="pi-page-intro">
-    <div>
+    <span className="praxis-title">
       <h1>{title}</h1>
-      <button type="button" className="pi-help-toggle" title={help} aria-label={help} aria-expanded={expanded}
-        aria-controls={id} onClick={() => setExpanded(!expanded)}>
-        <CircleHelp size={16} aria-hidden="true" />
-      </button>
-    </div>
-    <p className="pi-page-description">{description}</p>
-    <div className="pi-authority" hidden={!expanded} id={id}>
-      <strong>{scope}</strong>
-      {children}
-    </div>
+      {tipText ? <praxis-tip label={title || help} text={tipText} /> : null}
+    </span>
   </div>;
 }

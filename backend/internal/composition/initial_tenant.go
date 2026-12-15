@@ -370,10 +370,15 @@ func publishIdentityAdministratorRole(ctx context.Context, binding identitysdk.B
 	// permission definitions, and principal resolution omits inactive permissions.
 	for _, permissionKey := range []string{
 		"code.control_resources.read",
+		"code.environment_blueprints.manage",
+		"code.environments.manage",
 		"code.environments.read",
 		"code.infrastructure.read",
 		"code.repositories.read",
+		"code.repository_bindings.manage",
+		"code.repository_connections.manage",
 		"code.sessions.read",
+		"code.tool_policy.manage",
 		"code.tool_policy.read",
 		"guard_conversation_decision.read",
 		"guard_detector_release.activate",
