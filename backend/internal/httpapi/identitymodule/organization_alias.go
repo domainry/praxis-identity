@@ -206,6 +206,10 @@ func rewriteOrganizationUnitMutation(response http.ResponseWriter, request *http
 			}
 			return false
 		}
+		if !organizationUnitCodePattern.MatchString(value.Code) {
+			writeManagementError(response, http.StatusBadRequest, "invalid_organization_unit_code")
+			return false
+		}
 		mutation.OrganizationUnitID = value.OrganizationUnitID
 		mutation.Code = value.Code
 		mutation.Name = value.Name
@@ -242,6 +246,9 @@ func rewriteOrganizationUnitMutation(response http.ResponseWriter, request *http
 	request.TransferEncoding = nil
 	return true
 }
+
+// organizationUnitCodePattern is enforced for newly created units; updates keep legacy codes editable.
+var organizationUnitCodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 func validOrganizationUnitFields(code, name, nodeType string, parentID *string, sortOrder int) bool {
 	return boundedManagementPlainText(code, 1, 128) &&

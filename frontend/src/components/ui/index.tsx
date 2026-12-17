@@ -297,9 +297,11 @@ export function Field({ label, help, error, htmlFor, children }: { label: string
   const helpId = `${htmlFor}-help`;
   const errorId = `${htmlFor}-error`;
   const describedBy = [error ? errorId : undefined, help ? helpId : undefined].filter(Boolean).join(" ") || undefined;
-  const control = isValidElement<{ "aria-describedby"?: string }>(children)
+  const control = isValidElement<{ "aria-describedby"?: string; "aria-invalid"?: boolean | "true" | "false" }>(children)
     ? cloneElement(children, {
         "aria-describedby": [children.props["aria-describedby"], describedBy].filter(Boolean).join(" ") || undefined,
+        // Mark the control invalid whenever the field shows an error so the red border style applies.
+        "aria-invalid": error ? true : children.props["aria-invalid"],
       })
     : children;
   return (

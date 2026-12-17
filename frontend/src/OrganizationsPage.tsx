@@ -356,7 +356,7 @@ function OrganizationEditor({ open, record, organizations, defaultParent, i18n, 
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const validation = validateOrganization(values, i18n);
+    const validation = validateOrganization(values, i18n, record?.code);
     setErrors(validation);
     if (Object.keys(validation).length > 0) return;
     setSubmitting(true);
@@ -364,14 +364,17 @@ function OrganizationEditor({ open, record, organizations, defaultParent, i18n, 
     try {
       await onSave({ ...values, name: values.name.trim(), code: values.code.trim(), parentId: values.parentId || undefined });
     } catch (error) {
-      setFailure(error instanceof ApiFailure ? error : new ApiFailure(0, "network_error"));
+      const apiFailure = error instanceof ApiFailure ? error : new ApiFailure(0, "network_error");
+      if (apiFailure.code === "backend.identity.organization_unit_code_exists") setErrors((current) => ({ ...current, code: i18n.text("organizationCodeExists") }));
+      if (apiFailure.code === "invalid_organization_unit_code") setErrors((current) => ({ ...current, code: i18n.text("invalidOrganizationCode") }));
+      setFailure(apiFailure);
       setSubmitting(false);
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>
-      <DialogContent title={i18n.text(record ? "editOrganizationTitle" : defaultParent ? "orgChild" : "createOrganizationTitle")} description={i18n.text("organizationEditorDescription")} closeLabel={i18n.text("close")} editor={record ? "edit" : "create"}>
+      <DialogContent title={i18n.text(record ? "editOrganizationTitle" : defaultParent ? "orgChild" : "createOrganizationTitle")} description={i18n.text(record ? "organizationEditorDescription" : "organizationCreateDescription")} closeLabel={i18n.text("close")} editor={record ? "edit" : "create"}>
         <form className="pi-form pi-dialog-editor-form" onSubmit={submit}>
           <div className="pi-dialog-scroll" data-product-list-editor-scroll>
             <div className="pi-form-grid">
@@ -453,12 +456,14 @@ function editableInput(item: OrganizationUnit, status?: OrganizationStatus): Org
   return { name: item.name, code: item.code, nodeType: item.nodeType, parentId: item.parentId, sortOrder: item.sortOrder, ...(status ? { status } : {}) };
 }
 
-function validateOrganization(value: OrganizationUnitInput, i18n: Translator): Partial<Record<keyof OrganizationUnitInput, string>> {
+function validateOrganization(value: OrganizationUnitInput, i18n: Translator, originalCode?: string): Partial<Record<keyof OrganizationUnitInput, string>> {
   const errors: Partial<Record<keyof OrganizationUnitInput, string>> = {};
   const name = value.name.trim();
   const code = value.code.trim();
   if (name.length < 1 || name.length > 256 || /[\u0000\r\n<>]/.test(name)) errors.name = i18n.text("invalidOrganizationName");
-  if (code.length < 1 || code.length > 128 || /[\u0000\r\n<>]/.test(code)) errors.code = i18n.text("invalidOrganizationCode");
+  // Legacy codes stay editable when unchanged; new or changed codes must use the stable identifier format.
+  const strictCode = code === originalCode || /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(code);
+  if (code.length < 1 || code.length > 128 || /[\u0000\r\n<>]/.test(code) || !strictCode) errors.code = i18n.text("invalidOrganizationCode");
   if (!Number.isSafeInteger(value.sortOrder) || value.sortOrder < -1_000_000 || value.sortOrder > 1_000_000) errors.sortOrder = i18n.text("invalidSortOrder");
   return errors;
 }
@@ -466,9 +471,13 @@ function validateOrganization(value: OrganizationUnitInput, i18n: Translator): P
 
 function organizationFailureMessage(failure: ApiFailure | undefined, i18n: Translator): string {
   if (!failure) return i18n.text("genericOrganizationError");
+  if (failure.code === "backend.identity.organization_unit_code_exists") return i18n.text("organizationCodeExists");
+  if (failure.code === "invalid_organization_unit_code") return i18n.text("invalidOrganizationCode");
+  if (failure.code === "invalid_query" || failure.code === "invalid_organization_unit_query" || failure.code === "invalid_organization_query") return i18n.text("organizationSearchInvalid");
   if (failure.status === 401) return i18n.text("organizationSessionExpired");
   if (failure.status === 403) return i18n.text("organizationForbidden");
   if (failure.status === 404) return i18n.text("organizationNotFound");
   if (failure.status === 409 || failure.status === 412) return i18n.text("organizationConflict");
+  if (failure.status >= 500) return i18n.text("organizationServiceUnavailable");
   return i18n.text("genericOrganizationError");
 }

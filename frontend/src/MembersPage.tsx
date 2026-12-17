@@ -485,14 +485,17 @@ function MemberEditor({ mode, organizations, i18n, onClose, onSave }: { mode?: C
     try {
       await onSave({ ...value, name: value.name.trim(), email: value.email.trim(), workerNumber: value.workerNumber?.trim() || undefined });
     } catch (error) {
-      setFailure(asApiFailure(error));
+      const apiFailure = asApiFailure(error);
+      // Surface field-specific server rejections next to the field instead of only as a banner.
+      if (apiFailure.code === "backend.identity.user_email_exists") setErrors((current) => ({ ...current, email: i18n.text("memberEmailExists") }));
+      setFailure(apiFailure);
       setSubmitting(false);
     }
   };
   return (
     <Dialog open={Boolean(mode)} onOpenChange={(open) => { if (!open && !submitting) onClose(); }}>
       {mode ? <DialogContent title={i18n.text(mode === "invite" ? "inviteMemberTitle" : "createMemberTitle")} description={i18n.text(mode === "invite" ? "inviteMemberDescription" : "createMemberDescription")} closeLabel={i18n.text("close")} editor="create">
-        <form className="pi-form pi-dialog-editor-form" onSubmit={submit}>
+        <form className="pi-form pi-dialog-editor-form" noValidate onSubmit={submit}>
           <div className="pi-dialog-scroll" data-product-list-editor-scroll>
             {mode === "direct" ? <div className="pi-sensitive-note"><KeyRound aria-hidden="true" size={18} /><span><strong>{i18n.text("directCreateWarningTitle")}</strong><small>{i18n.text("directCreateWarningBody")}</small></span></div> : null}
             <div className="pi-form-grid">
@@ -1059,10 +1062,16 @@ function memberSecurityFailureMessage(failure: ApiFailure | undefined, i18n: Tra
 
 function memberFailureMessage(failure: ApiFailure | undefined, i18n: Translator): string {
   if (!failure) return i18n.text("genericMemberError");
+  if (failure.code === "backend.identity.user_email_exists") return i18n.text("memberEmailExists");
+  if (failure.code === "auth.credential_email_unavailable") return i18n.text("memberEmailServiceUnavailable");
+  if (failure.code === "invalid_member_query") return i18n.text("memberSearchInvalid");
+  if (failure.code === "invalid_member_request" || failure.code.startsWith("backend.identity.") && failure.status === 400) return i18n.text("memberRequestInvalid");
   if (failure.status === 401) return i18n.text("memberSessionExpired");
   if (failure.status === 403) return i18n.text("membersForbidden");
   if (failure.status === 404) return i18n.text("memberNotFound");
   if (failure.status === 409 || failure.status === 412) return i18n.text("memberConflict");
+  if (failure.status === 429) return i18n.text("memberRateLimited");
+  if (failure.status >= 500) return i18n.text("memberServiceUnavailable");
   return i18n.text("genericMemberError");
 }
 
