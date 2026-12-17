@@ -3,10 +3,12 @@ package runtimeidentity
 import (
 	"context"
 	"encoding/base64"
+	"log/slog"
 	"strings"
 	"time"
 
 	domain "github.com/domainry/praxis-identity/internal/domain/runtimeidentity"
+	"github.com/domainry/praxis-identity/internal/observability"
 )
 
 const RuntimeControlCapability = domain.RuntimeControlCapability
@@ -60,13 +62,33 @@ func ExchangeAudience(
 		return RuntimePrincipalToken{}, err
 	}
 	if !active {
+		observability.LogBizEvent(ctx, nil, slog.LevelWarn, "praxis-identity", "identity.token.exchange_denied", map[string]any{
+			"tenant_id":         base.TenantID,
+			"user_id":           base.UserID,
+			"target_audience":   input.TargetAudience,
+			"target_capability": input.TargetCapability,
+			"stage":             "principal_inactive",
+		})
 		return RuntimePrincipalToken{}, domain.ErrForbidden
 	}
 	currentBase, err := capabilities.ResolveRuntimeAuthorization(ctx, base.TenantID, base.UserID, base.Authorization.Capabilities())
 	if err != nil {
+		observability.LogBizEvent(ctx, nil, slog.LevelError, "praxis-identity", "identity.token.exchange_failed", map[string]any{
+			"tenant_id":       base.TenantID,
+			"user_id":         base.UserID,
+			"target_audience": input.TargetAudience,
+			"stage":           "resolve_base_authorization",
+			"error_code":      err.Error(),
+		})
 		return RuntimePrincipalToken{}, err
 	}
 	if !currentBase.Equal(base.Authorization) {
+		observability.LogBizEvent(ctx, nil, slog.LevelWarn, "praxis-identity", "identity.token.exchange_denied", map[string]any{
+			"tenant_id":       base.TenantID,
+			"user_id":         base.UserID,
+			"target_audience": input.TargetAudience,
+			"stage":           "authorization_drifted",
+		})
 		return RuntimePrincipalToken{}, domain.ErrForbidden
 	}
 	targetAuthorization, err := capabilities.ResolveRuntimeAuthorization(ctx, base.TenantID, base.UserID, []string{input.TargetCapability})
@@ -76,6 +98,13 @@ func ExchangeAudience(
 	targetAuthorization = targetAuthorization.Normalize()
 	grant, allowed := capabilityGrant(targetAuthorization, input.TargetCapability)
 	if !allowed || !grant.IsOwnerOnly() || targetAuthorization.AuthorizationRevision != base.Authorization.AuthorizationRevision {
+		observability.LogBizEvent(ctx, nil, slog.LevelWarn, "praxis-identity", "identity.token.exchange_denied", map[string]any{
+			"tenant_id":         base.TenantID,
+			"user_id":           base.UserID,
+			"target_audience":   input.TargetAudience,
+			"target_capability": input.TargetCapability,
+			"stage":             "capability_denied",
+		})
 		return RuntimePrincipalToken{}, domain.ErrForbidden
 	}
 	tokenIDBytes, err := capabilities.NewRandomBytes(16)
