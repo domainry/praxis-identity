@@ -30,6 +30,7 @@ import (
 	browseridentity "github.com/domainry/praxis-identity/internal/httpapi/browseridentity"
 	frontendhttp "github.com/domainry/praxis-identity/internal/httpapi/frontendmodule"
 	identityhttp "github.com/domainry/praxis-identity/internal/httpapi/identitymodule"
+	"github.com/domainry/praxis-identity/internal/observability"
 	monitoringhttp "github.com/domainry/praxis-identity/internal/httpapi/identitymonitoring"
 	delegationhttp "github.com/domainry/praxis-identity/internal/httpapi/resourcedelegation"
 	runtimehttp "github.com/domainry/praxis-identity/internal/httpapi/runtimeidentity"
@@ -769,7 +770,7 @@ func Run(ctx context.Context, config Config) error {
 	identityhttp.HideDirectEnterpriseManagementRoutes(root)
 	root.Handle("/", handler)
 	server := &http.Server{
-		Addr: config.Address, Handler: wrapW3CTraceparent(enforceExactCORS(securityHeaders(monitoringhttp.Observe(root, monitoringRecorder)), config.ManagementOrigins)), ReadHeaderTimeout: 5 * time.Second,
+		Addr: config.Address, Handler: observability.WrapHTTP("praxis-identity", wrapW3CTraceparent(enforceExactCORS(securityHeaders(monitoringhttp.Observe(root, monitoringRecorder)), config.ManagementOrigins))), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
 		MaxHeaderBytes: 32 << 10,
 	}
