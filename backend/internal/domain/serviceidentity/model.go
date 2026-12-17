@@ -183,6 +183,10 @@ func (value StoredWorkloadKey) Validate() error {
 	}
 }
 
+func (value StoredWorkloadKey) MatchesListScope(tenantID, subjectID string) bool {
+	return value.Key.TenantID == tenantID && (subjectID == "" || value.Key.SubjectID == subjectID)
+}
+
 func (value StoredWorkloadKey) MatchesKeyIdentity(tenantID, applicationKey, keyID string) bool {
 	return value.Key.TenantID == tenantID &&
 		value.Key.ApplicationKey == applicationKey &&

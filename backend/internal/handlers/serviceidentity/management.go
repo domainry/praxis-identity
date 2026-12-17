@@ -60,9 +60,10 @@ func CreateManagedWorkloadKey(ctx context.Context, persistence CreateManagedWork
 }
 
 type ListWorkloadKeysQuery struct {
-	TenantID string
-	After    WorkloadKeyCursor
-	Limit    int
+	SubjectID string
+	TenantID  string
+	After     WorkloadKeyCursor
+	Limit     int
 }
 
 type ListWorkloadKeysCapabilities interface {
@@ -72,6 +73,9 @@ type ListWorkloadKeysCapabilities interface {
 func ListWorkloadKeys(ctx context.Context, persistence ListWorkloadKeysCapabilities, query ListWorkloadKeysQuery) ([]domain.StoredWorkloadKey, error) {
 	query.TenantID = strings.TrimSpace(query.TenantID)
 	query.After = query.After.Normalize()
+	if query.SubjectID != "" && (!domain.ValidIdentity(query.SubjectID) || query.SubjectID != strings.TrimSpace(query.SubjectID)) {
+		return nil, domain.ErrInvalid
+	}
 	if persistence == nil || !domain.ValidIdentity(query.TenantID) || query.After.Validate() != nil {
 		return nil, domain.ErrInvalid
 	}
@@ -87,7 +91,7 @@ func ListWorkloadKeys(ctx context.Context, persistence ListWorkloadKeysCapabilit
 	}
 	for index := range values {
 		values[index] = values[index].Normalize()
-		if values[index].Validate() != nil || values[index].Key.TenantID != query.TenantID {
+		if values[index].Validate() != nil || !values[index].MatchesListScope(query.TenantID, query.SubjectID) {
 			return nil, domain.ErrInvalid
 		}
 		if index > 0 {

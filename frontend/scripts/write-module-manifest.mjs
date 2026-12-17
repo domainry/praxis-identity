@@ -177,7 +177,7 @@ const descriptor = {
       icon: "lock-keyhole",
       labels: {
         "en-US": "Access governance",
-        "zh-CN": "权限检查与评审",
+        "zh-CN": "权限审查",
         "ja-JP": "アクセスガバナンス"
       },
       required_capabilities: ["identity.access_reviews.list"]

@@ -59,10 +59,14 @@ const publicKeyThumbprint = /^[A-Za-z0-9_-]{43}$/;
 
 export function workloadKeyClient(host: PraxisIdentityHost) {
   return {
-  async list(cursor?: string, limit = 50): Promise<WorkloadKeyPage> {
+  async list(cursor?: string, limit = 50, subjectId?: string): Promise<WorkloadKeyPage> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ApiFailure(400, "invalid_request");
     const query = new URLSearchParams({ limit: String(limit) });
     if (cursor) query.set("after", cursor);
+    if (subjectId !== undefined) {
+      if (!identifier.test(subjectId)) throw new ApiFailure(400, "invalid_request");
+      query.set("subject_id", subjectId);
+    }
     const response = await host.request({
       audience: identityAudience,
       path: `${basePath}?${query.toString()}`,

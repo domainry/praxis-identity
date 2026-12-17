@@ -114,7 +114,7 @@ func (stub *managementPersistenceStub) CreateManagedWorkloadKey(_ context.Contex
 func (stub *managementPersistenceStub) ListWorkloadKeys(_ context.Context, query handlers.ListWorkloadKeysQuery) ([]domain.StoredWorkloadKey, error) {
 	result := make([]domain.StoredWorkloadKey, 0, len(stub.listed))
 	for _, value := range stub.listed {
-		if value.Key.TenantID == query.TenantID {
+		if value.Key.TenantID == query.TenantID && (query.SubjectID == "" || value.Key.SubjectID == query.SubjectID) {
 			result = append(result, value)
 		}
 	}
@@ -280,12 +280,19 @@ func TestManagementRoutesListRevokeAndCORSPreflight(t *testing.T) {
 	}
 	persistence := &managementPersistenceStub{listed: []domain.StoredWorkloadKey{{Key: key, Status: domain.WorkloadKeyActive, Revision: 1, CreatedAt: now, UpdatedAt: now}}}
 	handler, authorization := newManagementTestHandler(t, persistence, true, false)
-	list := managementRequest(http.MethodGet, "/api/identity-management/v1/service-workload-keys?limit=20", nil)
+	list := managementRequest(http.MethodGet, "/api/identity-management/v1/service-workload-keys?limit=20&subject_id=control-a", nil)
 	listResponse := httptest.NewRecorder()
 	handler.ServeHTTP(listResponse, list)
 	if listResponse.Code != http.StatusOK || !strings.Contains(listResponse.Body.String(), "praxis-control") ||
 		strings.Contains(listResponse.Body.String(), base64.RawURLEncoding.EncodeToString(publicKey)) || strings.Contains(listResponse.Body.String(), "tenant-a") {
 		t.Fatalf("list status=%d body=%s events=%+v", listResponse.Code, listResponse.Body.String(), persistence.security)
+	}
+
+	other := managementRequest(http.MethodGet, "/api/identity-management/v1/service-workload-keys?subject_id=other-account", nil)
+	filtered := httptest.NewRecorder()
+	handler.ServeHTTP(filtered, other)
+	if filtered.Code != http.StatusOK || !strings.Contains(filtered.Body.String(), `"items":[]`) {
+		t.Fatalf("subject filter status=%d body=%s", filtered.Code, filtered.Body.String())
 	}
 
 	revokeBody, _ := json.Marshal(revokeWorkloadKeyRequest{Reason: "key rotation complete", Confirmation: "confirmed"})
@@ -490,7 +497,7 @@ func (ops managementTestOps) CreateManagedWorkloadKey(ctx context.Context, input
 
 func (ops managementTestOps) ListWorkloadKeys(ctx context.Context, query ListWorkloadKeysQuery) ([]domain.StoredWorkloadKey, error) {
 	return handlers.ListWorkloadKeys(ctx, ops.stub, handlers.ListWorkloadKeysQuery{
-		TenantID: query.TenantID, After: query.After, Limit: query.Limit,
+		TenantID: query.TenantID, SubjectID: query.SubjectID, After: query.After, Limit: query.Limit,
 	})
 }
 

@@ -9,8 +9,12 @@ export interface BrokerRequest {
 }
 
 export interface PraxisIdentityHost {
+  openSigningKeys?(subjectId: string): void;
+  keyManagement?: { title: string; tabs(node: HTMLDivElement | null): void; subjectId?: string; clearSubject(): void };
+  openWorkflow?(kind: string, target?: string, users?: string[]): void;
   choices?: Partial<Record<"workspaces", import("./choice").ChoiceSource>>;
   locale: string;
+  testSSO?(provider:string,domain:string,signal:AbortSignal): Promise<{userId:string,email:string,role:string}>
   hasCapability(capability: string): boolean;
   request(input: BrokerRequest): Promise<Response>;
   requestActionAssurance(): Promise<string>;

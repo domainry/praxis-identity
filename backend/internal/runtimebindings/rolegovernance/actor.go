@@ -29,3 +29,12 @@ func (actors *HumanActors) ActiveHuman(ctx context.Context, actor domain.Actor) 
 	user, found, err := actors.users.FindUser(ctx, identitysdk.UserLookup{UserID: identitysdk.SubjectID(actor.UserID)})
 	return found && user.UserID == actor.UserID && user.Status == identitysdk.UserStatusActive && user.AccountType == "human", err
 }
+
+func (actors *HumanActors) Department(ctx context.Context, tenant, userID string) (string, bool, error) {
+	ctx = identityscope.WithScope(requestcontext.WithTenantID(ctx, tenant), identitysdk.ApplicationScope{TenantID: identitysdk.TenantID(tenant), ApplicationKey: actors.application})
+	user, found, err := actors.users.FindUser(ctx, identitysdk.UserLookup{UserID: identitysdk.SubjectID(userID)})
+	if err != nil || !found || user.UserID != userID || user.Status != identitysdk.UserStatusActive || user.AccountType != "human" {
+		return "", false, err
+	}
+	return user.OrgID, true, nil
+}

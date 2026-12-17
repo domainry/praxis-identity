@@ -28,8 +28,8 @@ describe("AccessPoliciesPage", () => {
     assert.equal(screen.queryByText("projects.export"), null);
     assert.ok(screen.getByText("此类别没有待核查项。"));
     assert.deepEqual(paths.sort(), ["/api/identity-management/v1/access-policy/report", "/api/identity-management/v1/access-policy/reviews?status=open"].sort());
-    assert.equal((screen.getByRole("button", { name: "发起访问评审" }) as HTMLButtonElement).disabled, true);
-    fireEvent.click(screen.getByRole("button", { name: "访问评审项: user-1" }));
+    assert.equal((screen.getByRole("button", { name: "发起审查" }) as HTMLButtonElement).disabled, true);
+    fireEvent.click(screen.getByRole("button", { name: "审查项: user-1" }));
     assert.ok(screen.getByText("你可以查看此项，但无权提交决定。"));
     assert.equal(document.body.textContent?.includes("tenant-"), false);
   });
@@ -46,12 +46,12 @@ describe("AccessPoliciesPage", () => {
       },
     };
     render(<AccessPoliciesPage host={host} />);
-    await screen.findByText("暂时无法加载访问评审。");
+    await screen.findByText("暂时无法加载权限审查。");
     assert.ok(screen.getByText("未关联角色的权限"));
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
-    await screen.findByText("没有评审项");
+    await screen.findByText("没有审查项");
     assert.equal(attempt, 2);
-    assert.ok(!screen.queryByText("暂时无法加载访问评审。"));
+    assert.ok(!screen.queryByText("暂时无法加载权限审查。"));
     assert.ok(screen.getByText("未关联角色的权限"));
   });
 

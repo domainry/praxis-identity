@@ -1,3 +1,6 @@
+import { Checkbox } from "./components/ui";
+import {BatchMembers} from "./BatchMembers";
+import {BatchImportMembersDialog} from "./BatchImportMembersDialog";
 import { useRoleLabels } from "./useRoleLabels";
 import { organizationChoices } from "./organizations";
 import { PageIntro } from "./components/PageIntro";
@@ -64,6 +67,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
   const mayDisable = host.hasCapability(memberPermissions.disable) && host.hasCapability(memberPermissions.disableImpact);
   const mayEnable = host.hasCapability(memberPermissions.enable);
   const mayListRoles = host.hasCapability(memberPermissions.roleList);
+  const mayVerify=host.hasCapability(memberPermissions.effectiveAccess)&&host.hasCapability(memberPermissions.get);
   const mayAssignRoles = host.hasCapability(memberPermissions.roleAssignable) && host.hasCapability(memberPermissions.roleAssign);
   const mayRevokeRoles = host.hasCapability(memberPermissions.roleRevoke);
   const mayViewSecurity = host.hasCapability(memberPermissions.securityGet);
@@ -88,6 +92,9 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
   const [scopeTarget, setScopeTarget] = useState<Member>();
   const [securityTarget, setSecurityTarget] = useState<Member>();
   const [creationMode, setCreationMode] = useState<CreationMode>();
+  const [checked,check] = useState<string[]>([]);
+  const selectedUsers = page.items.filter(m=>m.status==="active" && checked.includes(m.userId)).map(m=>m.userId);
+  const [bulk,setBulk]=useState(false);
   const [batchImportOpen, setBatchImportOpen] = useState(false);
   const [provisioning, setProvisioning] = useState<{ member: Member; password: string }>();
   const [statusDialog, setStatusDialog] = useState<{ member: Member; next: MemberStatus; impact?: MemberDisableImpact }>();
@@ -145,7 +152,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
     {
       accessorKey: "name",
       header: i18n.text("member"),
-      cell: ({ row }) => <span className="pi-member-name"><i aria-hidden="true"><UserRound size={15} /></i><span><strong>{row.original.name}</strong><small>{row.original.email}</small></span></span>,
+      cell: ({ row }) => <span className="pi-member-name">{host.openWorkflow && row.original.status==="active" && <span onClick={e=>e.stopPropagation()}><Checkbox aria-label={"选择 "+row.original.name} checked={checked.includes(row.original.userId)} onChange={e=>{const id=row.original.userId;check(e.target.checked?[...checked,id]:checked.filter(x=>x!==id))}}/></span>}<i aria-hidden="true"><UserRound size={15} /></i><span><strong>{row.original.name}</strong><small>{row.original.email}</small></span></span>,
     },
     { id: "organization", header: i18n.text("memberOrganization"), cell: ({ row }) => <span>{row.original.organizationId ? organizationNames.get(row.original.organizationId) ?? row.original.organizationId : i18n.text("notAssigned")}</span> },
     { id: "worker", header: i18n.text("memberWorkerType"), cell: ({ row }) => i18n.text(memberWorkerTypeMessage(row.original.workerType)) },
@@ -158,6 +165,18 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
         const member = row.original;
         const canChangeStatus = member.status === "active" ? mayDisable : mayEnable;
         const actions: RowAction[] = [];
+        if (host.openWorkflow) {
+          const launch = (key: string, label: string, danger = false) => actions.push({
+            key, label, danger, ariaLabel: label + " · " + member.name,
+            onSelect: () => host.openWorkflow?.(key, member.userId),
+          });
+          if (member.status === "active") {
+            launch("assign", "仓库权限");
+            launch("transfer", "开发机分配");
+            launch("assets", "查看访问权限");
+          }
+          if (mayDisable) launch("exit", member.status === "active" ? "办理离职" : "离职交接", true);
+        }
         if (mayListRoles) {
           actions.push({
             key: "roles",
@@ -167,7 +186,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
           });
         }
         if (canChangeStatus) {
-          const statusLabel = i18n.text(member.status === "active" ? "rowActionDisable" : "rowActionEnable");
+          const statusLabel = host.openWorkflow && member.status === "active" ? "临时停用" : i18n.text(member.status === "active" ? "rowActionDisable" : "rowActionEnable");
           actions.push({
             key: "status",
             label: statusLabel,
@@ -204,7 +223,7 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
         return <RowActions actions={actions} moreLabel={i18n.text("moreActions")} />;
       },
     },
-  ], [i18n, mayDisable, mayEnable, mayListRoles, mayManageScopeContext, mayResend, mayViewSecurity, organizationNames, preparingAction]);
+  ], [checked, host, i18n, mayDisable, mayEnable, mayListRoles, mayManageScopeContext, mayResend, mayViewSecurity, organizationNames, preparingAction]);
   const table = useReactTable({ data: page.items, columns, getCoreRowModel: getCoreRowModel() });
 
   const resetFirstPage = () => {
@@ -313,6 +332,12 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
           <p>{i18n.text("memberAuthorityBody")}</p>
         </PageIntro>
         <div className="pi-heading-actions">
+          {host.openWorkflow && <>
+            {(mayCreate || mayInvite) && <Button onClick={() => host.openWorkflow?.("join")}>办理入职</Button>}
+            <Button onClick={() => host.openWorkflow?.("batch",undefined,selectedUsers)}>批量授权{selectedUsers.length ? " ("+selectedUsers.length+")":""}</Button>
+            <Button onClick={() => host.openWorkflow?.("records")}>交接记录</Button>
+          </>}
+          {mayVerify && (mayManageScopeContext||mayDisable||mayListRoles&&mayAssignRoles)&&<Button disabled={loadState!=="ready"} onClick={()=>setBulk(true)}>批量管理</Button>}
           <Button type="button" disabled={page.items.length === 0} onClick={exportMembersCSV}>导出 CSV</Button>
           <Button disabled={(!mayInvite && !mayCreate) || organizationFailure || organizations.length === 0} onClick={() => setBatchImportOpen(true)}>批量导入</Button>
           <Button disabled={!mayCreate || organizationFailure || organizations.length === 0} onClick={() => setCreationMode("direct")} title={!mayCreate ? i18n.text("permissionDeniedAction") : undefined} data-product-list-editor-trigger="create"><Plus aria-hidden="true" size={17} />{i18n.text("createMemberDirectly")}</Button>
@@ -415,7 +440,8 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
       <MemberScopeContextDialog member={scopeTarget} client={client} organizations={organizations} i18n={i18n} onClose={() => setScopeTarget(undefined)} onSaved={() => { setScopeTarget(undefined); setNotice(i18n.text("memberScopeContextSaved")); resetFirstPage(); }} />
       <MemberSecurityDialog member={securityTarget} client={client} i18n={i18n} canRevoke={mayRevokeFactor} onClose={() => setSecurityTarget(undefined)} onRevoked={() => setNotice(i18n.text("memberSecurityRevokeSuccess"))} />
       <MemberEditor mode={creationMode} organizations={organizations} i18n={i18n} onClose={() => setCreationMode(undefined)} onSave={saveMember} />
-      <BatchImportMembersDialog
+      {bulk&&<BatchMembers client={client} initialSearch={search} organizations={organizations} move={mayManageScopeContext&&!organizationFailure} assign={mayListRoles&&mayAssignRoles} disable={mayDisable} onClose={changed=>{setBulk(false);if(changed)resetFirstPage()}}/>}
+      <BatchImportMembersDialog canRead={mayRead} failureMessage={err=>memberFailureMessage(err instanceof ApiFailure?err:undefined,i18n)}
         open={batchImportOpen}
         organizations={organizations}
         client={client}
@@ -433,122 +459,6 @@ export function MembersPage({ host }: { host: PraxisIdentityHost }) {
       <ResendDialog member={resendTarget} i18n={i18n} onClose={() => setResendTarget(undefined)} onConfirm={() => void resendInvitation()} />
       <ProvisioningDialog value={provisioning} i18n={i18n} onClose={() => setProvisioning(undefined)} />
     </main>
-  );
-}
-
-function BatchImportMembersDialog({ open, organizations, client, i18n, canInvite, canCreate, onClose, onDone }: {
-  open: boolean;
-  organizations: OrganizationUnit[];
-  client: ReturnType<typeof memberClient>;
-  i18n: Translator;
-  canInvite: boolean;
-  canCreate: boolean;
-  onClose(): void;
-  onDone(count: number): void;
-}) {
-  const [csvText, setCsvText] = useState("");
-  const [orgId, setOrgId] = useState("");
-  const [mode, setMode] = useState<CreationMode>(canInvite ? "invite" : "direct");
-  const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ ok: number; failed: string[] }>();
-
-  useEffect(() => {
-    if (open) {
-      setCsvText("");
-      setOrgId(organizations[0]?.organizationUnitId ?? "");
-      setMode(canInvite ? "invite" : "direct");
-      setResult(undefined);
-    }
-  }, [open, organizations, canInvite]);
-
-  const parsedRows = useMemo(() => {
-    return csvText
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line && !line.toLowerCase().startsWith("name,") && !line.startsWith("姓名,"))
-      .map((line) => {
-        const [displayName = "", email = "", employeeNumber = ""] = line.split(/[,\t]/).map((s) => s.trim());
-        return { displayName, email, employeeNumber };
-      })
-      .filter((r) => r.displayName || r.email);
-  }, [csvText]);
-
-  const handleFile = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setCsvText(String(reader.result ?? ""));
-    reader.readAsText(file);
-  };
-
-  const runImport = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!orgId || parsedRows.length === 0) return;
-    setImporting(true);
-    setResult(undefined);
-    let ok = 0;
-    const failed: string[] = [];
-    for (const row of parsedRows) {
-      if (!row.displayName || !row.email.includes("@")) {
-        failed.push(`${row.displayName || row.email || "空行"}: 姓名或邮箱格式无效`);
-        continue;
-      }
-      try {
-        const payload: MemberInput = {
-          name: row.displayName,
-          email: row.email,
-          organizationId: orgId,
-          ...(row.employeeNumber ? { employeeNumber: row.employeeNumber } : {}),
-          workerType: "employee",
-          locale: i18n.locale,
-        };
-        if (mode === "invite") await client.invite(payload);
-        else await client.create(payload);
-        ok += 1;
-      } catch (err) {
-        failed.push(`${row.email}: ${err instanceof ApiFailure ? memberFailureMessage(err, i18n) : "导入失败"}`);
-      }
-    }
-    setImporting(false);
-    setResult({ ok, failed });
-    if (ok > 0 && failed.length === 0) onDone(ok);
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next && !importing) onClose(); }}>
-      <DialogContent title="批量导入成员 (CSV)" description="每行一条：姓名,邮箱,工号（可选）。支持直接上传 CSV 文件或粘贴文本。" closeLabel={i18n.text("close")}>
-        <form className="pi-form" onSubmit={(event) => void runImport(event)}>
-          <div className="pi-form-grid">
-            <Field label="默认归属组织" htmlFor="pi-batch-org">
-              <praxis-choice config={{ inputId: "pi-batch-org", label: "默认归属组织", value: orgId, options: organizationChoices(organizations), onPick: setOrgId }} />
-            </Field>
-            <Field label="导入方式" htmlFor="pi-batch-mode">
-              <Select id="pi-batch-mode" value={mode} onChange={(event) => setMode(event.target.value as CreationMode)}>
-                {canInvite ? <SelectOption value="invite">发送邀请</SelectOption> : null}
-                {canCreate ? <SelectOption value="direct">直接创建账号</SelectOption> : null}
-              </Select>
-            </Field>
-          </div>
-          <Field label="上传 CSV 文件（可选）" htmlFor="pi-batch-file">
-            <Input id="pi-batch-file" type="file" accept=".csv,.txt" onChange={handleFile} />
-          </Field>
-          <Field label={`成员列表（已解析 ${parsedRows.length} 条）`} htmlFor="pi-batch-csv">
-            <Textarea id="pi-batch-csv" rows={6} placeholder={"张三,zhangsan@company.com,EMP001\n李四,lisi@company.com,EMP002"} value={csvText} onChange={(event) => setCsvText(event.target.value)} />
-          </Field>
-          {result ? (
-            <div className={result.failed.length ? "pi-inline-error" : "pi-notice pi-notice--success"} role="status">
-              <span>成功 {result.ok} 条{result.failed.length ? `，失败 ${result.failed.length} 条：${result.failed.slice(0, 3).join("；")}` : ""}</span>
-            </div>
-          ) : null}
-          <div className="pi-dialog-actions">
-            <Button type="button" onClick={onClose} disabled={importing}>{i18n.text("cancel")}</Button>
-            <Button type="submit" variant="primary" disabled={importing || !orgId || parsedRows.length === 0}>
-              {importing ? "导入中..." : `开始导入 (${parsedRows.length})`}
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -763,6 +673,8 @@ function MemberScopeContextDialog({ member, client, organizations, i18n, onClose
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ApiFailure>();
 
+  const [loadError, setLoadError] = useState<"memberSnapshotFailed" | "managerListFailed">();
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!member) {
       setSnapshot(undefined);
@@ -772,11 +684,23 @@ function MemberScopeContextDialog({ member, client, organizations, i18n, onClose
     }
     const controller = new AbortController();
     setLoading(true);
+    setLoadError(undefined);
+    setSnapshot(undefined);
+    setSchemaHash("");
     setFailure(undefined);
     setVerifiedPreview(undefined);
     setImpactSnapshot(undefined);
     setReason("");
-    void Promise.all([client.scopeContextSnapshot(member.userId, controller.signal), client.listActiveOptions(controller.signal)])
+    void Promise.all([
+      client.scopeContextSnapshot(member.userId, controller.signal).catch(error => {
+        if (!controller.signal.aborted) setLoadError("memberSnapshotFailed");
+        throw error;
+      }),
+      client.listActiveOptions(controller.signal).catch(error => {
+        if (!controller.signal.aborted) setLoadError("managerListFailed");
+        throw error;
+      }),
+    ])
       .then(([current, options]) => {
         if (controller.signal.aborted) return;
         setSnapshot(current.member);
@@ -791,7 +715,7 @@ function MemberScopeContextDialog({ member, client, organizations, i18n, onClose
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [client, member]);
+  }, [client, member, retry]);
 
   const organizationNames = useMemo(() => new Map(organizations.map((item) => [item.organizationUnitId, item.name])), [organizations]);
   const managerNames = useMemo(() => new Map(managers.map((item) => [item.userId, item.name])), [managers]);
@@ -805,6 +729,7 @@ function MemberScopeContextDialog({ member, client, organizations, i18n, onClose
     (!value.managerUserId || managers.some((item) => item.userId === value.managerUserId));
 
   const update = <Key extends keyof MemberScopeContextInput>(key: Key, next: MemberScopeContextInput[Key]) => {
+    setFailure(undefined);
     setValue((current) => ({ ...current, [key]: next || undefined }));
     setVerifiedPreview(undefined);
     setImpactSnapshot(undefined);
@@ -845,7 +770,12 @@ function MemberScopeContextDialog({ member, client, organizations, i18n, onClose
   return <Dialog open={Boolean(member)} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
     {member ? <DialogContent kind="wide" title={i18n.text("memberScopeContextTitle", { name: member.name })} description={i18n.text("memberScopeContextDescription")} closeLabel={i18n.text("close")}>
       <div className="pi-form">
-        {loading ? <MemberState kind="loading" title={i18n.text("memberScopeContextLoading")} /> : <>
+        {loading ? <MemberState kind="loading" title={i18n.text("memberScopeContextLoading")} /> : loadError ? (
+          <div className="pi-inline-error" role="alert">
+            {i18n.text(loadError)} {failure && memberFailureMessage(failure, i18n)}
+            <Button onClick={() => setRetry(n => n + 1)}>{i18n.text("retry")}</Button>
+          </div>
+        ) : <>
           <div className="pi-sensitive-note"><ShieldCheck aria-hidden="true" size={18} /><span><strong>{i18n.text("memberScopeAuthorityTitle")}</strong><small>{i18n.text("memberScopeAuthorityBody")}</small></span></div>
           <div className="pi-form-grid">
             <Field label={i18n.text("memberOrganization")} help={i18n.text("memberScopeOrganizationHelp")} htmlFor="member-scope-org"><praxis-choice config={{ inputId: "member-scope-org", label: i18n.text("memberOrganization"), value: value.organizationId, placeholder: i18n.text("selectOrganization"), options: organizationChoices(organizations), onPick: id => update("organizationId", id) }} /></Field>
@@ -854,11 +784,11 @@ function MemberScopeContextDialog({ member, client, organizations, i18n, onClose
           </div>
           <section className="pi-role-impact-preview">
             <header><div className="praxis-title"><strong>{i18n.text("memberScopeImpactTitle")}</strong><praxis-tip label={i18n.text("memberScopeImpactTitle")} text={i18n.text("memberScopeImpactHelp")} /></div><Button disabled={busy || !changed || !valid} onClick={() => void preview()}><ShieldCheck size={16} />{i18n.text(impactCurrent ? "refreshImpact" : "previewImpact")}</Button></header>
-            {impactCurrent && impact ? <><div className="pi-impact-grid"><Fact label={i18n.text("memberScopeRevisionChange")} value={i18n.text(impact.scopeRevisionWillChange ? "yes" : "no")} /><Fact label={i18n.text("memberScopeSessionImpact")} value={i18n.text(impact.sessionsRequireReauthorization ? "yes" : "no")} /><Fact label={i18n.text("memberScopeReportingImpact")} value={String(impact.affectedReportingUserCount)} /></div><div className="pi-form-grid"><Definition label={i18n.text("memberScopeCurrentOrganization")} value={organizationNames.get(impact.current.organizationId) ?? impact.current.organizationId} /><Definition label={i18n.text("memberScopeProposedOrganization")} value={organizationNames.get(impact.proposed.organizationId) ?? impact.proposed.organizationId} /><Definition label={i18n.text("memberScopeProposedManager")} value={impact.proposed.managerUserId ? managerNames.get(impact.proposed.managerUserId) ?? impact.proposed.managerUserId : i18n.text("notAssigned")} /></div></> : <p className="pi-muted">{changed ? i18n.text("memberScopePreviewRequired") : i18n.text("memberScopeNoChanges")}</p>}
+            {impactCurrent && impact ? <><div className="pi-impact-grid"><Fact label={i18n.text("memberScopeRevisionChange")} value={i18n.text(impact.scopeRevisionWillChange ? "yes" : "no")} /><Fact label={i18n.text("memberScopeSessionImpact")} value={i18n.text(impact.sessionsRequireReauthorization ? "yes" : "no")} /><Fact label={i18n.text("memberScopeReportingImpact")} value={String(impact.affectedReportingUserCount)} /></div><div className="pi-form-grid"><Definition label={i18n.text("memberScopeCurrentOrganization")} value={impact.current.organizationId ? organizationNames.get(impact.current.organizationId) ?? impact.current.organizationId : i18n.text("notAssigned")} /><Definition label={i18n.text("memberScopeProposedOrganization")} value={organizationNames.get(impact.proposed.organizationId) ?? impact.proposed.organizationId} /><Definition label={i18n.text("memberScopeProposedManager")} value={impact.proposed.managerUserId ? managerNames.get(impact.proposed.managerUserId) ?? impact.proposed.managerUserId : i18n.text("notAssigned")} /></div></> : <p className="pi-muted">{changed ? i18n.text("memberScopePreviewRequired") : i18n.text("memberScopeNoChanges")}</p>}
           </section>
           <Field label={i18n.text("businessReason")} help={i18n.text("memberScopeReasonHelp")} htmlFor="member-scope-reason"><Textarea id="member-scope-reason" maxLength={512} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
         </>}
-        {failure ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{memberFailureMessage(failure, i18n)}</div> : null}
+        {failure && !loadError ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{memberFailureMessage(failure, i18n)}</div> : null}
         <div className="pi-dialog-actions"><Button onClick={onClose} disabled={busy}>{i18n.text("cancel")}</Button><Button variant="primary" disabled={loading || busy || !impactCurrent || !impact?.scopeRevisionWillChange || !valid || !plainText(reason, 3, 512)} onClick={() => void save()}>{busy ? i18n.text("savingMemberScopeContext") : i18n.text("saveMemberScopeContext")}</Button></div>
       </div>
     </DialogContent> : null}
@@ -866,6 +796,7 @@ function MemberScopeContextDialog({ member, client, organizations, i18n, onClose
 }
 
 function MemberRolesDialog({ host, member, client, i18n, canAssign, canRevoke, onClose }: { host: PraxisIdentityHost; member?: Member; client: ReturnType<typeof memberClient>; i18n: Translator; canAssign: boolean; canRevoke: boolean; onClose(): void }) {
+  const assignmentForm = React.useId();
   const [assignments, setAssignments] = useState<MemberRoleAssignment[]>([]);
   const [roles, setRoles] = useState<AssignableMemberRole[]>([]);
   const [schemaHash, setSchemaHash] = useState<string>();
@@ -992,8 +923,15 @@ function MemberRolesDialog({ host, member, client, i18n, canAssign, canRevoke, o
             <div className="pi-section-heading"><span className="praxis-title"><h3>{i18n.text("currentMemberRoles")}</h3><praxis-tip label={i18n.text("currentMemberRoles")} text={i18n.text("currentMemberRolesHelp")} /></span><Badge tone={member.status === "active" ? "success" : "neutral"}>{i18n.text(member.status === "active" ? "active" : "memberDisabledStatus")}</Badge></div>
             {loading ? <MemberState kind="loading" title={i18n.text("memberRolesLoading")} /> : activeAssignments.length === 0 ? <p className="pi-muted">{i18n.text("noMemberRoles")}</p> : <div className="pi-role-chip-list">{activeAssignments.map((assignment) => <span className="pi-role-chip" key={`${assignment.roleId}:${assignment.source ?? ""}:${assignment.validUntil ?? assignment.expiresAt ?? ""}`}><span><strong title={assignment.roleId}>{roleLabels.get(assignment.roleId) ?? assignment.roleId}</strong><small>{assignment.validUntil || assignment.expiresAt ? i18n.text("memberRoleExpires", { date: i18n.date(Date.parse(assignment.validUntil ?? assignment.expiresAt ?? "")) }) : i18n.text("memberRoleNoExpiry")}</small></span>{canRevoke ? <Button unstyled aria-label={`${i18n.text("revokeRole")}: ${roleLabels.get(assignment.roleId) ?? assignment.roleId}`} onClick={() => { setRevokeTarget(assignment); setRevokeReason(""); setRevokeError(""); }}><Trash2 aria-hidden="true" size={14} /></Button> : null}</span>)}</div>}
           </section>
-          {canAssign ? <section className="pi-detail-section"><div className="pi-section-heading"><span className="praxis-title"><h3>{i18n.text("assignMemberRole")}</h3><praxis-tip label={i18n.text("assignMemberRole")} text={i18n.text("assignMemberRoleHelp")} /></span></div>{member.status !== "active" ? <p className="pi-muted">{i18n.text("memberRoleDisabledHelp")}</p> : <form className="pi-form pi-member-role-form" onSubmit={(event) => void assign(event)}><Field label={i18n.text("role")} htmlFor="member-role">{availableRoles.length > 5 ? <praxis-choice config={{ inputId: "member-role", label: i18n.text("role"), value: roleId, options: availableRoles.map(role => ({ value: role.roleId, label: role.label, detail: role.key })), onPick: setRoleId }} /> : <Select id="member-role" value={roleId} disabled={loading || availableRoles.length === 0} onChange={(event) => setRoleId(event.target.value)}><SelectOption value="">{i18n.text("pickRole")}</SelectOption>{availableRoles.map((role) => <SelectOption key={role.roleId} value={role.roleId}>{role.label} ({role.key})</SelectOption>)}</Select>}</Field><Field label={i18n.text("roleValidUntil")} help={i18n.text("roleValidUntilHelp")} htmlFor="member-role-until"><Input id="member-role-until" type="datetime-local" value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></Field><Field label={i18n.text("businessReason")} help={i18n.text("memberRoleReasonHelp")} htmlFor="member-role-reason"><Textarea id="member-role-reason" value={reason} maxLength={512} onChange={(event) => setReason(event.target.value)} /></Field>{availableRoles.length === 0 && !loading ? <p className="pi-muted">{i18n.text("noAssignableMemberRoles")}</p> : null}{formError ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{formError}</div> : null}<div className="pi-dialog-actions"><Button type="submit" variant="primary" disabled={saving || loading || !roleId || !schemaHash}>{saving ? i18n.text("savingRole") : i18n.text("assignMemberRole")}</Button></div></form>}</section> : null}
-          <div className="pi-dialog-actions"><Button onClick={onClose} disabled={saving || revoking}>{i18n.text("close")}</Button></div>
+          {canAssign ? <section className="pi-detail-section"><div className="pi-section-heading"><span className="praxis-title"><h3>{i18n.text("assignMemberRole")}</h3><praxis-tip label={i18n.text("assignMemberRole")} text={i18n.text("assignMemberRoleHelp")} /></span></div>{member.status !== "active" ? <p className="pi-muted">{i18n.text("memberRoleDisabledHelp")}</p> : <form id={assignmentForm} className="pi-form pi-member-role-form" onSubmit={(event) => void assign(event)}><Field label={i18n.text("role")} htmlFor="member-role">{availableRoles.length > 5 ? <praxis-choice config={{ inputId: "member-role", label: i18n.text("role"), value: roleId, options: availableRoles.map(role => ({ value: role.roleId, label: role.label, detail: role.key })), onPick: setRoleId }} /> : <Select id="member-role" value={roleId} disabled={loading || availableRoles.length === 0} onChange={(event) => setRoleId(event.target.value)}><SelectOption value="">{i18n.text("pickRole")}</SelectOption>{availableRoles.map((role) => <SelectOption key={role.roleId} value={role.roleId}>{role.label} ({role.key})</SelectOption>)}</Select>}</Field><Field label={i18n.text("roleValidUntil")} help={i18n.text("roleValidUntilHelp")} htmlFor="member-role-until"><Input id="member-role-until" type="datetime-local" value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></Field><Field label={i18n.text("businessReason")} help={i18n.text("memberRoleReasonHelp")} htmlFor="member-role-reason"><Textarea id="member-role-reason" value={reason} maxLength={512} onChange={(event) => setReason(event.target.value)} /></Field>{availableRoles.length === 0 && !loading ? <p className="pi-muted">{i18n.text("noAssignableMemberRoles")}</p> : null}{formError ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={16} />{formError}</div> : null}</form>}</section> : null}
+        </div>
+        <div className="pi-dialog-actions">
+          <Button type="button" onClick={onClose} disabled={saving || revoking}>{i18n.text("close")}</Button>
+          {canAssign && member.status === "active" && (
+            <Button type="submit" form={assignmentForm} variant="primary" disabled={saving || revoking || loading || !roleId || !schemaHash}>
+              {saving ? i18n.text("savingRole") : i18n.text("assignMemberRole")}
+            </Button>
+          )}
         </div>
       </DialogContent> : null}
     </Dialog>

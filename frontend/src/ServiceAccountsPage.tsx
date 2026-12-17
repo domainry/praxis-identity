@@ -1,3 +1,4 @@
+import { workloadKeyPermissions } from "./project-client";
 import { useRoleLabels } from "./useRoleLabels";
 import { organizationChoices } from "./organizations";
 import { PageIntro } from "./components/PageIntro";
@@ -212,6 +213,14 @@ export function ServiceAccountsPage({ host }: { host: PraxisIdentityHost }) {
 
       <Dialog open={selected !== undefined} onOpenChange={(open) => { if (!open) setSelected(undefined); }}><DialogContent kind="drawer" title={selected?.name ?? i18n.text("serviceAccountDetails")} description={selected?.email} closeLabel={i18n.text("close")}>
         {selected ? <div className="pi-service-drawer">
+          {host.openSigningKeys && host.hasCapability(workloadKeyPermissions.read) && (
+            <section className="pi-section-heading pi-linked-keys">
+              <h3>{i18n.text("pageTitle")}</h3>
+              <Button type="button" onClick={() => host.openSigningKeys?.(selected.userId)}>
+                {i18n.text("manageLinkedKeys")}
+              </Button>
+            </section>
+          )}
           <section className="pi-detail-section"><div className="pi-detail-grid"><Detail label={i18n.text("serviceAccountIdentifier")} value={selected.userId} /><Detail label={i18n.text("serviceAccountType")} value={i18n.text(selected.accountType === "service" ? "serviceAccountTypeService" : "serviceAccountTypeAutomation")} /><Detail label={i18n.text("memberOrganization")} value={selected.organizationId ? organizationNames.get(selected.organizationId) ?? selected.organizationId : i18n.text("notAssigned")} /><Detail label={i18n.text("status")} value={i18n.text(selected.status === "active" ? "active" : "memberDisabledStatus")} /></div><div className="pi-dialog-actions"><Button variant={selected.status === "active" ? "danger" : "secondary"} disabled={selected.status === "active" ? !mayDisable : !mayEnable} onClick={() => void prepareStatus(selected)}>{i18n.text(selected.status === "active" ? "disableServiceAccount" : "enableServiceAccount")}</Button></div></section>
           {detailsLoading ? <PageState title={i18n.text("serviceAccountDetailsLoading")} /> : details.error ? <div className="pi-inline-error"><AlertTriangle size={16} />{serviceFailure(details.error, i18n)}</div> : <>
             <section className="pi-detail-section"><div className="pi-section-heading"><span className="praxis-title"><h3>{i18n.text("serviceRoles")}</h3><praxis-tip label={i18n.text("serviceRoles")} text={i18n.text("serviceRolesHelp")} /></span><Button disabled={!mayAssignRole || !details.schemaHash || selected.status !== "active"} onClick={() => setRoleOpen(true)}><Plus size={15} />{i18n.text("assignRole")}</Button></div>{details.assignments.length === 0 ? <p className="pi-muted">{i18n.text("noServiceRoles")}</p> : <div className="pi-role-chip-list">{details.assignments.map((assignment) => <span className="pi-role-chip" key={assignment.roleId}><span><strong title={assignment.roleId}>{roleLabels.get(assignment.roleId) ?? assignment.roleId}</strong><small>{assignment.status ?? i18n.text("active")}</small></span>{mayRevokeRole ? <Button unstyled aria-label={i18n.text("revokeRole")} onClick={() => setRevokeRoleTarget(assignment)}><Trash2 size={14} /></Button> : null}</span>)}</div>}</section>

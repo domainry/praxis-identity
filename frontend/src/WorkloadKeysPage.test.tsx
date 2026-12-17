@@ -56,3 +56,22 @@ describe("WorkloadKeysPage", () => {
   });
 
 });
+
+it("scopes linked keys to the exact account before paging", async () => {
+  const paths: string[] = [];
+  const host: PraxisIdentityHost = {
+    locale: "zh-CN",
+    keyManagement: { title: "密钥管理", subjectId: "svc_build", tabs() {}, clearSubject() {} },
+    hasCapability: permission => permission === workloadKeyPermissions.read,
+    requestActionAssurance: async () => "unused",
+    request: async ({path}) => {
+      paths.push(path);
+      return Response.json({items: []});
+    },
+  };
+  render(<WorkloadKeysPage host={host} />);
+  await screen.findByText("此账号暂无关联签名密钥");
+  assert.equal(paths.length, 1);
+  assert.equal(new URL(paths[0]!, "https://console.example.com").searchParams.get("subject_id"), "svc_build");
+  assert.equal((screen.getByRole("button", {name:"轮换密钥"}) as HTMLButtonElement).disabled, true);
+});

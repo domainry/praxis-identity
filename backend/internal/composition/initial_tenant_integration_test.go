@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +14,7 @@ import (
 	"github.com/domainry/praxis-identity/internal/composition/databasehost"
 	identityhttp "github.com/domainry/praxis-identity/internal/httpapi/identitymodule"
 	servicehttp "github.com/domainry/praxis-identity/internal/httpapi/serviceidentity"
+	rolebindings "github.com/domainry/praxis-identity/internal/runtimebindings/rolegovernance"
 )
 
 func TestDevelopmentIdentityBrowserApplicationIncludesConsolePreviewCallback(t *testing.T) {
@@ -32,8 +33,13 @@ func TestInitialTenantBootstrapCreatesUsableLeastScopedDevelopmentAdministrator(
 	t.Setenv("APP_ENV", "development")
 	t.Setenv("AUTH_DEFAULT_PASSWORD", developmentAdminPassword)
 	t.Setenv("AUTH_INITIAL_CREDENTIAL_ROTATION_REQUIRED", "false")
+	dsn := os.Getenv("PRAXIS_IDENTITY_TEST_POSTGRES_DSN")
+	schema := os.Getenv("PRAXIS_IDENTITY_TEST_POSTGRES_SCHEMA")
+	if dsn == "" || schema == "" {
+		t.Skip("isolated PostgreSQL test schema is not configured")
+	}
 	host, err := databasehost.Open(t.Context(), databasehost.Config{
-		Driver: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "identity.db"),
+		Driver: "postgres", DSN: dsn, Schema: schema,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +118,41 @@ func TestInitialTenantBootstrapCreatesUsableLeastScopedDevelopmentAdministrator(
 		!slices.Contains(session.Permissions, servicehttp.ManagementPermissionRevoke) {
 		t.Fatalf("session role=%q permissions=%v must_change_password=%t", session.DefaultRole, session.Permissions, session.MustChangePassword)
 	}
+	t.Run("Invitation progress", func(t *testing.T) {
+		humans, err := rolebindings.NewHumanActors(binding.Projection(), identityApplicationKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		middleware, err := identityhttp.NewMiddleware(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		progress := middleware.Authenticate(middleware.RequirePasswordChanged(identityhttp.InvitationProgress(identityhttp.MemberManagementAlias(handler, nil, humans), humans, rolebindings.InvitationEvidence(host.Database(), host.Renderer()))))
+		check := func(expected bool) {
+			t.Helper()
+			r := httptest.NewRequest("GET", identityhttp.MemberManagementBasePath+"/invitation-progress", nil)
+			r.Header.Set("Authorization", "Bearer "+session.AccessToken)
+			w := httptest.NewRecorder()
+			progress.ServeHTTP(w, r)
+			var result map[string]bool
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result) != 1 || result["invited"] != expected {
+				t.Fatalf("status %d %s", w.Code, w.Body.String())
+			}
+		}
+		check(false)
+		for _, item := range []struct {
+			tenant, status string
+			want           bool
+		}{{"another", "sent", false}, {string(config.TenantID), "failed", false}, {string(config.TenantID), "sent", true}} {
+			_, err = host.Database().Exec(`INSERT INTO _audit_events(audit_event_id,tenant_id,family,event,object_key,record_id,before_json,after_json,metadata_json,content_bytes,created_at) SELECT $1,$2,'identity_governance','identity_user_invitation_delivery_finished','identity_user',user_id,'{}','{}',$3,2,1 FROM _identity_users WHERE tenant_id=$4 LIMIT 1`, item.tenant+item.status, item.tenant, `{"delivery_status":"`+item.status+`"}`, config.TenantID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(item.want)
+		}
+	})
+	t.Run("Move", func(t *testing.T) { exerciseMove(t, handler, session.AccessToken) })
+	t.Run("SCIM", func(t *testing.T) { exerciseDirectory(t, handler, binding, session.AccessToken) })
 	request := httptest.NewRequest(http.MethodGet, identityhttp.RoleManagementBasePath+"/permission-catalog?locale=en-US", nil)
 	request.Header.Set("Authorization", "Bearer "+session.AccessToken)
 	response := httptest.NewRecorder()
@@ -132,12 +173,31 @@ func TestInitialTenantBootstrapCreatesUsableLeastScopedDevelopmentAdministrator(
 	}
 	var passwordHash string
 	if err := host.Database().QueryRowContext(t.Context(),
-		"SELECT password_hash FROM _identity_credentials WHERE subject_id=?",
+		"SELECT password_hash FROM _identity_credentials WHERE subject_id=$1",
 		config.AdminUserID,
 	).Scan(&passwordHash); err != nil {
 		t.Fatal(err)
 	}
 	if passwordHash == "" || strings.Contains(passwordHash, config.AdminPassword) {
 		t.Fatal("initial administrator password was not stored as a one-way hash")
+	}
+}
+
+func TestDeveloperRepositoryProxyIsOwnerScoped(t *testing.T) {
+	catalog := identityAdministratorRoleCatalog(nil)
+	found := false
+	for _, role := range catalog.Roles {
+		for _, permission := range role.Permissions {
+			if permission.PermissionKey != "git_repository.proxy" {
+				continue
+			}
+			if role.Key != "praxis_developer" || permission.DataScope != identitysdk.DataScopeOwner || !permission.AuditDenial {
+				t.Fatalf("unexpected repository proxy grant on %s: %+v", role.Key, permission)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("developer cannot exchange the Git Broker audience token")
 	}
 }

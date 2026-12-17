@@ -66,9 +66,9 @@ func (adapter serviceManagementOperationsAdapter) CreateManagedWorkloadKey(ctx c
 
 func (adapter serviceManagementOperationsAdapter) ListWorkloadKeys(ctx context.Context, query servicehttp.ListWorkloadKeysQuery) ([]domain.StoredWorkloadKey, error) {
 	return handlers.ListWorkloadKeys(ctx, adapter.store, handlers.ListWorkloadKeysQuery{
-		TenantID: query.TenantID,
-		After:    query.After,
-		Limit:    query.Limit,
+		TenantID: query.TenantID, SubjectID: query.SubjectID,
+		After: query.After,
+		Limit: query.Limit,
 	})
 }
 

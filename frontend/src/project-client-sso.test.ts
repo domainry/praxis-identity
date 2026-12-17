@@ -71,3 +71,33 @@ function host(request: PraxisIdentityHost["request"]): PraxisIdentityHost {
 function jsonResponse(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
 }
+
+it("only posts an issuer to Identity and accepts a matching issuer with secure endpoints", async () => {
+  const doc = {issuer:provider.issuer, authorization_endpoint:provider.auth_url,
+    token_endpoint:provider.token_url, userinfo_endpoint:provider.userinfo_url};
+  const client = ssoClient(host(async call => {
+    assert.equal(call.path,"/api/identity-management/v1/sso/oidc/discover");
+    assert.equal(call.audience,"praxis-identity");
+    assert.equal(call.init?.method,"POST");
+    assert.deepEqual(JSON.parse(String(call.init.body)),{issuer:provider.issuer});
+    return jsonResponse(doc);
+  }));
+  assert.deepEqual(await client.discover(provider.issuer), {issuer:provider.issuer, authorizationURL:provider.auth_url,
+    tokenURL:provider.token_url,userInfoURL:provider.userinfo_url});
+  for (const change of [{issuer:provider.issuer+"/other"}, {token_endpoint:"http://insecure.example.com"}]) {
+    await assert.rejects(ssoClient(host(async () => jsonResponse({...doc,...change}))).discover(provider.issuer), /invalid_response/);
+  }
+});
+
+it("uses scoped directory actions and never accepts a secret from a listing",async()=>{
+ const client=ssoClient(host(async({path,init})=>{
+ assert.equal(path,"/api/identity-management/v1/sso/directory/svc_directory/tokens")
+ if(init?.method==="GET")return jsonResponse({keys:[{credential_id:"id",user_id:"svc_directory",status:"active",expires_at:"2030-01-01",token:"unexpected"}],events:[]})
+ assert.ok(new Headers(init?.headers).has("Idempotency-Key"))
+ assert.deepEqual(JSON.parse(String(init?.body)),{action:"rotate",id:"id"})
+ return jsonResponse({token:"one-time"},201)
+ }))
+ assert.equal(await client.changeDirectory("svc_directory","rotate","id"),"one-time")
+ await assert.rejects(client.directory("svc_directory"))
+ await assert.rejects(client.directory("../other"))
+})

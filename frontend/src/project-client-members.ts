@@ -3,6 +3,7 @@ import { identityAudience, type PraxisIdentityHost } from "./contracts";
 import { parseRolePreviewProof, type RolePreviewProof } from "./project-client-roles";
 
 export const memberPermissions = {
+  effectiveAccess:"identity.users.effective_access",
   search: "identity.users.search",
   get: "identity.users.get",
   create: "identity.users.create",
@@ -199,6 +200,12 @@ export function memberClient(host: PraxisIdentityHost) {
     return parseMember(await responseJSON(response, 64 * 1024));
   },
 
+  async effectiveAccess(userId:string,signal?:AbortSignal) {
+    const response=await host.request({audience:identityAudience,path:memberPath(userId)+"/effective-access",init:{method:"GET",headers:{Accept:"application/json"},signal}})
+    const data=await responseJSON(response,2*1024*1024)
+    if(!isRecord(data)||data.user_id!==userId||typeof data.known!=="boolean"||typeof data.org_id!=="string"||typeof data.organization_path!=="string"||!identifierArray(data.roles,2000)||!identifierArray(data.org_child,10000)||!identifierArray(data.permissions,10000))invalidResponse()
+    return {known:data.known,organizationId:data.org_id,path:data.organization_path,inherited:data.org_child,roles:data.roles,permissions:data.permissions}
+  },
   async scopeContextSnapshot(userId: string, signal?: AbortSignal): Promise<{ member: Member; schemaHash: string }> {
     const response = await host.request({
       audience: identityAudience,
@@ -548,7 +555,7 @@ export function parseMemberScopeContextImpact(value: unknown, userId: string): M
       !nonNegativeInteger(value.affected_reporting_user_count)) invalidResponse();
   return {
     userId,
-    current: parseMemberScopeContext(value.current),
+    current: parseMemberScopeContext(value.current, true),
     proposed: parseMemberScopeContext(value.proposed),
     scopeRevisionWillChange: value.scope_revision_will_change,
     sessionsRequireReauthorization: value.sessions_require_reauthorization,
@@ -556,9 +563,9 @@ export function parseMemberScopeContextImpact(value: unknown, userId: string): M
   };
 }
 
-function parseMemberScopeContext(value: unknown): MemberScopeContextInput {
+function parseMemberScopeContext(value: unknown, allowUnassigned = false): MemberScopeContextInput {
   if (!isRecord(value) || !Object.prototype.hasOwnProperty.call(value, "org_id") || !allowedKeys(value, ["org_id", "support_org_id", "manager_user_id"]) ||
-      !validIdentifier(value.org_id) || value.support_org_id !== undefined && !validIdentifier(value.support_org_id) ||
+      (!validIdentifier(value.org_id) && !(allowUnassigned && value.org_id === "")) || value.support_org_id !== undefined && !validIdentifier(value.support_org_id) ||
       value.manager_user_id !== undefined && !validIdentifier(value.manager_user_id)) invalidResponse();
   return {
     organizationId: value.org_id,

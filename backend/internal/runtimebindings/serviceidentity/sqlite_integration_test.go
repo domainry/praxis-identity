@@ -119,6 +119,10 @@ func TestSQLiteWorkloadManagementIsTenantScopedAndRevocationStopsExchange(t *tes
 			t.Fatal(err)
 		}
 	}
+	filtered, err := handlers.ListWorkloadKeys(t.Context(), store, handlers.ListWorkloadKeysQuery{TenantID: "tenant-a", SubjectID: "zeta-a", Limit: 1})
+	if err != nil || len(filtered) != 1 || filtered[0].Key.SubjectID != "zeta-a" {
+		t.Fatalf("subject filter before pagination: %v, count %d", err, len(filtered))
+	}
 	page, err := handlers.ListWorkloadKeys(t.Context(), store, handlers.ListWorkloadKeysQuery{TenantID: "tenant-a", Limit: 3})
 	if err != nil || len(page) != 2 || page[0].Key.ApplicationKey != "praxis-alpha" || page[1].Key.ApplicationKey != "praxis-zeta" {
 		t.Fatalf("page=%+v err=%v", page, err)

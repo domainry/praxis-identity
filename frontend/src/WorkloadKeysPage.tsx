@@ -35,6 +35,7 @@ import {
   type RowAction,
 } from "./components/ui";
 import type { PraxisIdentityHost } from "./contracts";
+import { serviceAccountClient, serviceAccountPermissions } from "./project-client";
 import { translator, type Translator } from "./i18n";
 import { futureMillis, operationKey, validIdentifier, validReason, validatePublicKey, type RotateErrors, type RotateValues } from "./validation";
 
@@ -44,6 +45,17 @@ type DisplayStatus = "active" | "revoked" | "expired";
 export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
   const i18n = useMemo(() => translator(host.locale), [host.locale]);
   const client = useMemo(() => workloadKeyClient(host), [host]);
+  const subjectId = host.keyManagement?.subjectId;
+  const [accountName, setAccountName] = useState("");
+  useEffect(() => {
+    setAccountName("");
+    if (!subjectId || !host.hasCapability(serviceAccountPermissions.get) || !validIdentifier(subjectId)) return;
+    const controller = new AbortController();
+    serviceAccountClient(host).get(subjectId, controller.signal)
+      .then(account => { if (!controller.signal.aborted) setAccountName(account.name); })
+      .catch(() => { /* The subject ID remains visible if the account cannot be resolved. */ });
+    return () => controller.abort();
+  }, [host, subjectId]);
   const mayRead = host.hasCapability(workloadKeyPermissions.read);
   const mayCreate = host.hasCapability(workloadKeyPermissions.create);
   const mayRevoke = host.hasCapability(workloadKeyPermissions.revoke);
@@ -78,7 +90,7 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
       return;
     }
     try {
-      const page = await client.list(cursor, limit);
+      const page = await client.list(cursor, limit, subjectId);
       if (requestSequence.current !== sequence) return;
       setItems(page.items);
       setNextCursor(page.nextCursor);
@@ -89,7 +101,7 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
       setFailure(apiFailure);
       setLoadState(apiFailure.status === 403 ? "denied" : "error");
     }
-  }, [client, mayRead, pageSize]);
+  }, [client, mayRead, pageSize, subjectId]);
 
   useEffect(() => {
     void load(cursorHistory[pageIndex], pageSize);
@@ -208,7 +220,7 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
   return (
     <main className="pi-page" lang={i18n.locale} data-product-list-page>
       <header className="pi-page-header">
-        <PageIntro title={i18n.text("pageTitle")} description={i18n.text("pageDescription")}
+        <PageIntro title={host.keyManagement?.title ?? i18n.text("pageTitle")} description={i18n.text("pageDescription")}
           help={i18n.text("authorityTitle")} scope={i18n.text("readOnly")}>
           <p>{i18n.text("authorityBody")}</p>
         </PageIntro>
@@ -217,6 +229,11 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
           {i18n.text("rotateKey")}
         </Button>
       </header>
+      {host.keyManagement && <div ref={host.keyManagement.tabs} />}
+      {subjectId && <div className="pi-key-subject">
+        <span>{i18n.text("serviceAccount")} · {accountName && <strong>{accountName} </strong>}<code>{subjectId}</code></span>
+        <Button type="button" variant="ghost" onClick={host.keyManagement?.clearSubject}>{i18n.text("allSigningKeys")}</Button>
+      </div>}
 
 
       {notice ? <div className="pi-notice pi-notice--success" role="status"><CheckCircle2 aria-hidden="true" size={18} /><span>{notice}</span><Button unstyled onClick={() => setNotice(undefined)} aria-label={i18n.text("close")}>×</Button></div> : null}
@@ -266,7 +283,7 @@ export function WorkloadKeysPage({ host }: { host: PraxisIdentityHost }) {
           {loadState === "error" ? (
             <StatePanel kind="error" title={failureMessage(failure, i18n)} action={<Button onClick={refresh}>{i18n.text("retry")}</Button>} />
           ) : null}
-          {loadState === "ready" && items.length === 0 ? <StatePanel kind="empty" title={i18n.text("emptyTitle")} body={i18n.text("emptyBody")} /> : null}
+          {loadState === "ready" && items.length === 0 ? <StatePanel kind="empty" title={i18n.text(subjectId ? "noLinkedKeys" : "emptyTitle")} body={i18n.text("emptyBody")} /> : null}
           {loadState === "ready" && items.length > 0 && filtered.length === 0 ? <StatePanel kind="empty" title={i18n.text("noMatchesTitle")} body={i18n.text("noMatchesBody")} /> : null}
           {loadState === "ready" && filtered.length > 0 ? (
             <>

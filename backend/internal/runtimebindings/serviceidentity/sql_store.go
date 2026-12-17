@@ -465,6 +465,9 @@ func (binding *SQLStore) loadWorkloadKey(ctx context.Context, transaction ormdri
 
 func (binding *SQLStore) ListWorkloadKeys(ctx context.Context, scope handlers.ListWorkloadKeysQuery) ([]domain.StoredWorkloadKey, error) {
 	predicates := []query.Predicate{query.Equal("tenant_id", scope.TenantID)}
+	if scope.SubjectID != "" {
+		predicates = append(predicates, query.Equal("subject_id", scope.SubjectID))
+	}
 	if !scope.After.Empty() {
 		predicates = append(predicates, query.Or(
 			query.GreaterThan("application_key", scope.After.ApplicationKey),

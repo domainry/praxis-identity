@@ -374,3 +374,17 @@ func setMemberScopeContextWriteHeaders(request *http.Request) {
 
 const memberManagementTestOrigin = "https://console.example.test"
 const validMemberMutationJSON = `{"user_id":"user_alice","name":"Alice Example","email":"alice@example.com","account_type":"human","locale":"en-US","org_id":"orgunit_engineering","worker_no":"E001","worker_type":"employee","status":"active"}`
+
+func TestMemberAccessUsesAssignableRoleKeys(t *testing.T) {
+	handler := MemberManagementAlias(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"user_id": "user_alice", "known": true, "role_keys": []string{"praxis_developer", "praxis_t_" + strings.Repeat("a", 64) + "_qa_e2e_auditor"}, "permissions": []any{}})
+	}), nil, nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, MemberManagementBasePath+"/user_alice/effective-access", nil))
+	var access struct {
+		Roles []string `json:"roles"`
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &access) != nil || strings.Join(access.Roles, ",") != "praxis_developer,qa_e2e_auditor" {
+		t.Fatalf("unexpected role projection: %d %s", response.Code, response.Body.String())
+	}
+}

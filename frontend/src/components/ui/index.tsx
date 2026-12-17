@@ -66,6 +66,17 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonHTMLAttributes<H
 );
 
 export function Input({ className = "", unstyled = false, ...props }: React.ComponentPropsWithRef<"input"> & { unstyled?: boolean }) {
+  if (props.type === "datetime-local") {
+    const { id, value, name, min, max, required, disabled, onChange } = props;
+    return <praxis-date config={{
+      mode: "datetime-local", id, name, required, disabled, label: props["aria-label"],
+      value: value?.toString(), min: min?.toString(), max: max?.toString(),
+      onPick(next: string) {
+        const target = { value: next, name, id };
+        onChange?.({ target, currentTarget: target } as ChangeEvent<HTMLInputElement>);
+      },
+    }} />;
+  }
   return <input className={unstyled ? className : `pi-input ${className}`} {...props} />;
 }
 

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { ServiceAccountsPage } from "./ServiceAccountsPage";
 import type { PraxisIdentityHost } from "./contracts";
-import { serviceAccountPermissions } from "./project-client";
+import { serviceAccountPermissions, workloadKeyPermissions } from "./project-client";
 
 const page = { items: [{ id: 12, user_id: "svc_build", name: "Build Agent", email: "build@example.com", account_type: "service", org_id: "orgunit_engineering", reporting_path: "/svc_build", status: "active", version: 1, created_at: "2026-12-10T01:00:00Z", updated_at: "2026-12-10T01:00:00Z" }], page_size: 50, total: 1, has_next: false };
 
@@ -34,3 +34,23 @@ describe("ServiceAccountsPage", () => {
     assert.equal(calls, 0);
   });
 });
+
+for (const allowed of [true, false]) {
+  it("gates account signing keys by read permission " + allowed, async () => {
+    let subject = "";
+    const host: PraxisIdentityHost = {
+      locale: "zh-CN",
+      requestActionAssurance: async () => "unused",
+      hasCapability: key => key === serviceAccountPermissions.search || (allowed && key === workloadKeyPermissions.read),
+      openSigningKeys(id) { subject = id; },
+      request: async () => Response.json(page),
+    };
+    render(<ServiceAccountsPage host={host} />);
+    fireEvent.click((await screen.findAllByText("Build Agent"))[0]!);
+    await screen.findByText("svc_build");
+    const action = screen.queryByRole("button", { name: "关联密钥管理" });
+    assert.equal(!!action, allowed);
+    if (action) fireEvent.click(action);
+    assert.equal(subject, allowed ? "svc_build" : "");
+  });
+}

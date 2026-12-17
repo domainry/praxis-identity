@@ -40,6 +40,7 @@ import (
 	accountsecuritybindings "github.com/domainry/praxis-identity/internal/runtimebindings/accountsecurity"
 	breakglassbindings "github.com/domainry/praxis-identity/internal/runtimebindings/breakglass"
 	monitoringbindings "github.com/domainry/praxis-identity/internal/runtimebindings/identitymonitoring"
+	oauthbindings "github.com/domainry/praxis-identity/internal/runtimebindings/oauth"
 	delegationbindings "github.com/domainry/praxis-identity/internal/runtimebindings/resourcedelegation"
 	rolebindings "github.com/domainry/praxis-identity/internal/runtimebindings/rolegovernance"
 	runtimebindings "github.com/domainry/praxis-identity/internal/runtimebindings/runtimeidentity"
@@ -52,6 +53,8 @@ import (
 const identityApplicationKey = identitysdk.ApplicationKey("praxis-identity")
 
 type Config struct {
+	OAuthOrigin                   string
+	OAuthClientsFile              string
 	Address                       string
 	Environment                   string
 	Database                      databasehost.Config
@@ -208,6 +211,8 @@ func ConfigFromEnvironment() (Config, error) {
 		WebAuthnRPName:                environment("PRAXIS_WEBAUTHN_RP_NAME", "Praxis Identity"),
 		WebAuthnAllowedOrigins:        webAuthnAllowedOrigins(os.Getenv("PRAXIS_WEBAUTHN_ALLOWED_ORIGINS"), webAuthnRPID, runtimePublicOrigin, managementOrigins),
 		BreakGlassSessionTTL:          breakGlassSessionTTL,
+		OAuthOrigin:                   strings.TrimSpace(os.Getenv("PRAXIS_IDENTITY_OAUTH_ORIGIN")),
+		OAuthClientsFile:              strings.TrimSpace(os.Getenv("PRAXIS_IDENTITY_OAUTH_CLIENTS_FILE")),
 	}
 	if !config.IdentityTenant.Valid() {
 		return Config{}, errors.New("PRAXIS_IDENTITY_TENANT_ID is invalid")
@@ -678,6 +683,7 @@ func Run(ctx context.Context, config Config) error {
 	if err != nil {
 		return fmt.Errorf("mount embedded Identity routes: %w", err)
 	}
+	directory := identityhttp.NewDirectory(handler, config.ManagementOrigins)
 	handler = identityhttp.WorkloadIdentityOnly(handler)
 	handler = breakglasshttp.RejectBreakGlassRefresh(handler, breakGlassOps, nil)
 	accountSecurityOwner, err := accountsecuritybindings.NewEmbeddedOwner(handler)
@@ -696,6 +702,19 @@ func Run(ctx context.Context, config Config) error {
 		return err
 	}
 	root := http.NewServeMux()
+	root.Handle("/internal/workflow/v1", workflowDirectory(binding.Projection(), os.Getenv("PRAXIS_WORKFLOW_DIRECTORY_KEY")))
+	oauthStore := oauthbindings.New(database.Database())
+	if err := mountOAuth(root, config, binding, oauthStore); err != nil {
+		return fmt.Errorf("mount OAuth routes: %w", err)
+	}
+	if config.OAuthOrigin != "" {
+		if err := oauthStore.Prepare(ctx, migrations); err != nil {
+			return fmt.Errorf("prepare OAuth grants: %w", err)
+		}
+		cleanupContext, stopCleanup := context.WithCancel(ctx)
+		defer stopCleanup()
+		go oauthStore.Cleanup(cleanupContext)
+	}
 	root.Handle("GET /live", healthHandler(nil))
 	root.Handle("GET /ready", healthHandler(database.Database().PingContext))
 	root.Handle(monitoringhttp.MetricsPath, monitoringRoutes)
@@ -720,7 +739,10 @@ func Run(ctx context.Context, config Config) error {
 	if err != nil {
 		return err
 	}
-	memberManagementRoutes := requireManagementSession(identityhttp.MemberManagementAlias(handler, rolePreviewProofs, roleHumanActors, config.ManagementOrigins...))
+	root.Handle(delegationhttp.ProjectMemberPath, delegationhttp.ProjectMember(config.RuntimeIssuer, serviceSigner, serviceStore, roleHumanActors.Department))
+	memberAlias := identityhttp.MemberManagementAlias(handler, rolePreviewProofs, roleHumanActors, config.ManagementOrigins...)
+	memberManagementRoutes := requireManagementSession(memberAlias)
+	root.Handle(identityhttp.MemberManagementBasePath+"/invitation-progress", requireManagementSession(identityhttp.InvitationProgress(memberAlias, roleHumanActors, rolebindings.InvitationEvidence(database.Database(), database.Renderer()))))
 	root.Handle(identityhttp.MemberManagementBasePath, memberManagementRoutes)
 	root.Handle(identityhttp.MemberManagementBasePath+"/", memberManagementRoutes)
 	roleManagementRoutes := requireManagementSession(identityhttp.RoleManagementAlias(handler, rolePreviewProofs, roleHumanActors, config.ManagementOrigins...))
@@ -730,6 +752,10 @@ func Run(ctx context.Context, config Config) error {
 		assuranceBinding.ActionAssurance(), serviceStore, config.ManagementOrigins,
 		trustedhttp.PermissionRegister, trustedhttp.PermissionRevoke,
 	)))
+	root.HandleFunc(identityhttp.DirectoryAPI, directory.Public)
+	root.Handle(identityhttp.DirectoryBase, requireManagementSession(identityMiddleware.RequirePermission("auth.providers.setup", http.HandlerFunc(directory.Manage))))
+	root.Handle(identityhttp.OIDCDiscoveryPath, requireManagementSession(identityMiddleware.RequirePermission("auth.providers.setup", identityhttp.OIDCDiscovery(config.ManagementOrigins))))
+	root.Handle(identityhttp.SAMLMetadataPath, requireManagementSession(identityMiddleware.RequirePermission("auth.providers.setup", identityhttp.SAMLMetadata(config.ManagementOrigins))))
 	ssoManagementRoutes := requireManagementSession(identityhttp.SSOManagementAlias(handler, config.ManagementOrigins))
 	root.Handle(identityhttp.SSOManagementBasePath, ssoManagementRoutes)
 	root.Handle(identityhttp.SSOManagementBasePath+"/", ssoManagementRoutes)

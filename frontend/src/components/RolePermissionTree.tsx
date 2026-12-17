@@ -278,10 +278,10 @@ export function RolePermissionTree({
                                         <code>{item.key}</code>
                                       </span>
                                     </label>
-                                    <Select
+                                    {scope ? <Select
                                       aria-label={`${item.key} Data Scope`}
-                                      disabled={!scope || disabled}
-                                      value={scope ?? "all"}
+                                      disabled={disabled}
+                                      value={scope}
                                       onChange={(event) => onChangeScope(item.key, event.target.value as RoleDataScope)}
                                     >
                                       {roleDataScopes.map((value) => (
@@ -289,7 +289,7 @@ export function RolePermissionTree({
                                           {i18n.text(dataScopeKey(value))}
                                         </SelectOption>
                                       ))}
-                                    </Select>
+                                    </Select> : <span className="pi-field-help">{i18n.text("scopeNone")}</span>}
                                   </div>
                                 );
                               })}

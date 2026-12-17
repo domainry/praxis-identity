@@ -109,6 +109,12 @@ describe("MembersPage", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "管理角色" })[0]!);
     await waitFor(() => assert.ok(screen.getByRole("heading", { name: "Alice Example 的角色" })));
     await waitFor(() => assert.ok(screen.getByText("Reviewer")));
+    const submit = screen.getByRole("button", { name: "授予角色" }) as HTMLButtonElement;
+    const dialog = submit.closest('[role="dialog"]')!;
+    assert.equal(dialog.querySelectorAll(".pi-dialog-actions").length, 1);
+    assert.equal(submit.previousElementSibling?.textContent, "关闭");
+    assert.ok(submit.form?.contains(screen.getByLabelText("业务原因")));
+    assert.ok(submit.disabled);
     const roleSelect = screen.getByLabelText("角色");
     assert.equal(roleSelect.textContent, "请选择角色");
     fireEvent.click(roleSelect);

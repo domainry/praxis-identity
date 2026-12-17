@@ -187,6 +187,10 @@ func MemberManagementAlias(next http.Handler, proofs RolePreviewProofs, humans R
 		forwardedURL.RawPath = ""
 		forwardedURL.RawQuery = targetQuery
 		forwarded.URL = &forwardedURL
+		if kind == "effective-access" {
+			serveMemberAccess(response, forwarded, next, memberID)
+			return
+		}
 		if kind == "assignable-roles" {
 			serveProjectedMemberAssignableRoles(response, forwarded, next)
 			return
@@ -296,6 +300,8 @@ func memberManagementTarget(path string) (string, string, string, string, bool) 
 		return "", "", "", "", false
 	}
 	switch segments[1] {
+	case "effective-access":
+		return base + "effective-access", http.MethodGet, segments[0], "effective-access", true
 	case "scope-context-impact":
 		return base + "scope-context-impact", http.MethodPost, segments[0], "scope-impact", true
 	case "scope-context":
@@ -459,4 +465,48 @@ func emptyManagementBody(response http.ResponseWriter, request *http.Request) bo
 	request.Body = http.NoBody
 	request.ContentLength = 0
 	return true
+}
+
+// Project only fields required to verify access after a management action.
+func serveMemberAccess(w http.ResponseWriter, r *http.Request, next http.Handler, user string) {
+	cap := newManagementResponseCapture()
+	next.ServeHTTP(cap, r)
+	if cap.status != 200 {
+		writeSSOOwnerError(w, cap)
+		return
+	}
+	var snapshot struct {
+		User        string   `json:"user_id"`
+		Known       *bool    `json:"known"`
+		Org         string   `json:"org_id"`
+		Path        string   `json:"organization_path"`
+		Roles       []string `json:"role_keys"`
+		Permissions []struct {
+			Key   string `json:"key"`
+			Scope string `json:"data_scope"`
+		} `json:"permissions"`
+	}
+	var fields map[string]json.RawMessage
+	if cap.overflow || json.Unmarshal(cap.body.Bytes(), &snapshot) != nil || snapshot.User != user || snapshot.Known == nil || json.Unmarshal(cap.body.Bytes(), &fields) != nil || fields["permissions"] == nil || fields["role_keys"] == nil {
+		writeError(w, 502, "member.invalid_access")
+		return
+	}
+	roles := make([]string, len(snapshot.Roles))
+	for i, key := range snapshot.Roles {
+		roles[i] = domain.DisplayRoleKey(key)
+	}
+	inherited := []string{}
+	keys := make([]string, 0, len(snapshot.Permissions))
+	for _, p := range snapshot.Permissions {
+		if p.Key == "" {
+			writeError(w, 502, "member.invalid_access")
+			return
+		}
+		if p.Scope == "org_child" {
+			inherited = append(inherited, p.Key)
+		}
+		keys = append(keys, p.Key)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"user_id": user, "known": *snapshot.Known, "org_id": snapshot.Org, "organization_path": snapshot.Path, "roles": roles, "permissions": keys, "org_child": inherited})
 }

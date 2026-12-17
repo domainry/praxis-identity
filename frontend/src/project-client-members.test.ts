@@ -183,6 +183,10 @@ describe("member response boundary", () => {
       sessions_require_reauthorization: true,
       affected_reporting_user_count: 1,
     };
+    const unassigned = { org_id: "" };
+    assert.equal(parseMemberScopeContextImpact({ ...impact, current: unassigned }, "user_alice").current.organizationId, "");
+    assert.throws(() => parseMemberScopeContextImpact({ ...impact, proposed: unassigned }, "user_alice"), /invalid_response/);
+    assert.throws(() => parseMemberScopeContextImpact({ ...impact, current: { org_id: " " } }, "user_alice"), /invalid_response/);
     assert.throws(() => parseMemberScopeContextImpact({ ...impact, tenant_id: "tenant-b" }, "user_alice"), /invalid_response/);
     assert.throws(() => parseMemberScopeContextImpact({ ...impact, proposed: { ...impact.proposed, tenant_id: "tenant-b" } }, "user_alice"), /invalid_response/);
     assert.throws(() => parseMemberScopeContextImpact({ ...impact, affected_reporting_user_count: -1 }, "user_alice"), /invalid_response/);

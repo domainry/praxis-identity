@@ -11,8 +11,9 @@ workload keys because Control, Relay, Gateway, and other non-human services
 must not authenticate to Praxis internal APIs with replayable global static
 Bearer tokens.
 
-The Praxis extension owns only:
+The Praxis extension owns the following capabilities.
 
+- OAuth authorization code exchange for registered applications using the existing Identity session
 - tenant-bound platform Workload Key registrations containing an Ed25519
   public key, exact API audience, exact resource/action grants, status, expiry,
   and authorization revision;
@@ -271,3 +272,37 @@ Relay Client Proxy, and Control Runtime purposes are mutually exclusive. The
 only ticket audiences
 are `praxis-control` and `praxis-relay`; adding a consumer is a code-reviewed
 trust-boundary change rather than a request parameter.
+
+
+## OAuth applications
+
+See [自建系统 OAuth 接入指南](docs/oauth-apps.md) and the [local Python example](examples/oauth_login.py).
+Set `PRAXIS_IDENTITY_OAUTH_ORIGIN` to a trusted Console origin. Tenant administrators with
+`auth.providers.setup` can register clients in Single Sign-On → OAuth apps.
+The optional clients file supplies deployment-managed applications.
+
+## Grafana login
+
+The Identity HTTP server mounts the OAuth endpoints on its existing listener when
+`PRAXIS_IDENTITY_OAUTH_CLIENTS_FILE` and `PRAXIS_IDENTITY_OAUTH_ORIGIN` are set.
+The origin must match a trusted Console origin in `PRAXIS_IDENTITY_MANAGEMENT_ORIGINS`.
+Leave both OAuth settings unset to disable the endpoints. The local deployment
+prepares a restricted JSON registry keyed by client ID with fields `secret`,
+`redirect_uri`, `tenant` and `permission`.
+
+Grafana uses Generic OAuth with S256 PKCE and the scopes `profile email`.
+The browser opens `/oauth2/authorize`. Console obtains an Identity-scoped
+credential and submits it to `/oauth2/approve`. Identity checks the current
+session, tenant and permission. Grafana exchanges the code at `/oauth2/token`
+and requests `/oauth2/userinfo`. All replicas must share the same PostgreSQL database,
+Console origin and client registry. The `praxis_identity_oauth_grants` table holds
+one row per login. Each transition atomically replaces the credential digest,
+payload and expiration. Only the SHA-256 digest of a credential is stored.
+Pending requests expire after five minutes, codes after one minute and profile
+tokens after two minutes. Reads and transitions enforce expiry using database time.
+Each instance purges expired rows at startup and once a minute. No sticky
+sessions are required for these four endpoints.
+
+Run `go test ./internal/httpapi/oauth` from backend with
+`PRAXIS_IDENTITY_OAUTH_TEST_DSN` set to a PostgreSQL test URL. The integration
+test creates and removes an isolated schema and uses two separate pools.

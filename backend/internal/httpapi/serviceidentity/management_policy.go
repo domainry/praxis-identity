@@ -83,7 +83,7 @@ func managementEndpointPolicy(
 	}
 	query := []string{}
 	if id == managementPolicyList {
-		query = []string{"after", "limit"}
+		query = []string{"after", "limit", "subject_id"}
 	}
 	return ManagementEndpointPolicy{
 		ManagementEndpointSecurityPolicy: protocol.ManagementEndpointSecurityPolicy{

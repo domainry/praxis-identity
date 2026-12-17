@@ -2,10 +2,10 @@
 
 ## 目标与边界
 
-- **角色**：Tenant 内具备访问治理读取、发起评审或逐项决策 Capability 的身份管理员、安全管理员和审计人员。
+- **角色**：Tenant 内具备访问治理读取、发起审查或逐项决策 Capability 的身份管理员、安全管理员和审计人员。
 - **JTBD**：先发现失效、漂移和高风险授权，再在明确证据下逐项保留、撤销、降权或设置到期时间。
-- **主任务**：查看授权健康；筛选评审状态；创建一个时间有界的访问评审；处理待评审项；确认结果已由 Identity 原子执行并审计。
-- **频率**：授权健康每周或事件触发查看；访问评审按月/季度或风险事件发起；待评审项在截止日前集中处理。
+- **主任务**：查看授权健康；筛选审查状态；创建一个时间有界的权限审查；处理待审查项；确认结果已由 Identity 原子执行并审计。
+- **频率**：授权健康每周或事件触发查看；权限审查按月/季度或风险事件发起；待审查项在截止日前集中处理。
 - **风险**：错误撤权可中断工作，错误保留会扩大越权窗口；跨 Tenant 数据、完整 Permission 集、内部持久化 ID、幂等键和审计内部字段不得泄漏到浏览器。
 - **Source Owner**：`praxis-identity` 发布页面和管理别名；`domainry-identity` 保持治理事实、数据范围、事务、并发版本、审计和决策权威；`praxis-console` 只加载签名模块。
 - **成功判据**：页面只由精确 Capability 决定可见操作；一个用户意图只产生一个 Owner 请求；决策冲突可安全恢复；窄屏不压缩桌面表格；Console 不再含 Access Policy 页面、DTO 或直连 API。
@@ -13,11 +13,11 @@
 ## 外部调研（访问日期：2026-12-10）
 
 1. [Microsoft Entra：Plan an access reviews deployment](https://learn.microsoft.com/en-us/entra/id-governance/deploy-access-reviews)
-   - 可借鉴：创建评审前明确范围、周期、截止时间和未处理后果；把最近使用证据带入评审；先人工审查再考虑自动执行；所有结果留审计。
+   - 可借鉴：创建审查前明确范围、周期、截止时间和未处理后果；把最近使用证据带入审查；先人工审查再考虑自动执行；所有结果留审计。
    - 不适用：当前 Domainry 契约没有 reviewer delegation、通知、周期计划、自动 recommendation 或 review history export，因此页面不能伪造这些配置。
 2. [Microsoft Entra：Perform an access review](https://learn.microsoft.com/en-us/entra/id-governance/perform-access-review)
    - 可借鉴：待处理项是主工作面；显示截止时间、进度和最近活动；决定需要明确理由；高风险变化在提交前再次确认。
-   - 不适用：Domainry 当前决定会即时原子执行，不采用“评审结束后批量应用”的 Entra 语义，也不提供批量接受推荐。
+   - 不适用：Domainry 当前决定会即时原子执行，不采用“审查结束后批量应用”的 Entra 语义，也不提供批量接受推荐。
 3. [Google Cloud：Role recommendations best practices](https://docs.cloud.google.com/policy-intelligence/docs/role-recommendations-best-practices)
    - 可借鉴：优先处理高风险、提权和横向移动相关项；应用变化前必须理解影响；自动化不能替代人工判断。
    - 不适用：Domainry 只提供规则计算的 priority/risk/permission state，不应在 UI 中冒充 ML recommendation 或置信度。
@@ -28,12 +28,12 @@
 
 单一路由 `/access-policies`，不从上到下平铺多个管理列表：
 
-1. 页头只保留主动作“发起访问评审”。
+1. 页头只保留主动作“发起审查”。
 2. 一行紧凑治理摘要展示五类问题，点击摘要只切换本地说明，不伪造后端筛选。
-3. 主工作面为访问评审项 Table；顶部用状态 Tabs 切换 `all/open/completed`，状态变化重新读取 Owner 数据。
-4. 点击行或“评审”打开右侧 Drawer，先展示主体、角色、风险、优先级、最近使用、截止时间和 Permission 异常，再选择决定。
+3. 主工作面为审查项 Table；顶部用状态 Tabs 切换 `all/open/completed`，状态变化重新读取 Owner 数据。
+4. 点击行或“审查”打开右侧 Drawer，先展示主体、角色、风险、优先级、最近使用、截止时间和 Permission 异常，再选择决定。
 5. `keep` 仍要求理由；`revoke/reduce_scope/set_expiry` 使用第二层 Alert Dialog 确认影响。`reduce_scope` 要求替代 Role ID，`set_expiry` 要求未来时间。
-6. 发起评审使用 Dialog，包含统计周期开始、结束和截止时间；前端只做形状校验，后端仍是权威。
+6. 发起审查使用 Dialog，包含统计周期开始、结束和截止时间；前端只做形状校验，后端仍是权威。
 
 ## 低保真线框
 
@@ -62,8 +62,8 @@
 | 意图 | Capability | Praxis 路径 | Domainry 权威操作 |
 | --- | --- | --- | --- |
 | 查看治理问题 | `identity.access.reports` | `GET /api/identity-management/v1/access-policy/report` | `GET /identity/access/report` |
-| 查看评审 | `identity.access_reviews.list` | `GET /api/identity-management/v1/access-policy/reviews?status=` | `GET /identity/access-reviews` |
-| 发起评审 | `identity.access_reviews.create` | `POST /api/identity-management/v1/access-policy/reviews` | `POST /identity/access-reviews` |
+| 查看审查 | `identity.access_reviews.list` | `GET /api/identity-management/v1/access-policy/reviews?status=` | `GET /identity/access-reviews` |
+| 发起审查 | `identity.access_reviews.create` | `POST /api/identity-management/v1/access-policy/reviews` | `POST /identity/access-reviews` |
 | 验证敏感决定 | `identity.access_review_items.decide` | `POST /api/identity-management/v1/access-policy/review-items/{id}/decision/challenge` | Identity Action Assurance |
 | 提交决定 | `identity.access_review_items.decide` | `POST /api/identity-management/v1/access-policy/review-items/{id}/decision` | `POST /identity/access-review-items/{id}/decision` |
 
@@ -74,13 +74,13 @@ Praxis 管理别名拒绝 Tenant selector、未知 Query/JSON 字段、重复 JS
 | 状态 | 页面行为 |
 | --- | --- |
 | Loading | 主工作面 Skeleton/文字状态，保留页头结构 |
-| Empty | 说明没有评审项，可在有创建权限时发起评审 |
+| Empty | 说明没有审查项，可在有创建权限时发起审查 |
 | Denied | 无治理读取能力时显示拒绝态，不调用相应 API；写按钮按 Capability 隐藏 |
 | Field error | 原位字段错误，保留全部输入与焦点 |
 | Service error/timeout | 内容区稳定错误态，可显式重试，不自动多次写入 |
 | Cross-Tenant reject | 使用稳定拒绝文案，不回显 Tenant ID 或记录是否存在 |
-| Conflict | `409/412` 显示“评审项已变化”，关闭提交态并允许重新加载 |
-| Expired | 到期评审仍可查看；是否允许决定由 Owner 返回决定，UI 不自行越权 |
+| Conflict | `409/412` 显示“审查项已变化”，关闭提交态并允许重新加载 |
+| Expired | 到期审查仍可查看；是否允许决定由 Owner 返回决定，UI 不自行越权 |
 | 验证敏感决定 | 确认弹框先显示对象和影响，确认后在同一弹框输入一次性验证码。操作内容冻结，取消清空验证码；验证码错误可重试，挑战过期可重新发起。提交成功后关闭弹框，版本冲突回到详情。 |
 | Success | 创建后切换到 Open；决定后用响应中的 authoritative item 更新/重读列表并显示审计反馈 |
 
@@ -122,5 +122,5 @@ Praxis 管理别名拒绝 Tenant selector、未知 Query/JSON 字段、重复 JS
 
 ### 11 态交互矩阵补充与 2026-12-14 验证回写
 
-- **11 态完整对齐**：`加载`（主工作面骨架）、`空态`（说明无评审项并按权限提供发起入口）、`字段错误`（原位字段报错保留输入与焦点）、`服务错误`（稳定错误态+显式重试，不自动多次写入）、`无权限 403`（无能力展示拒绝态并隐藏写按钮）、`跨 Tenant 拒绝`（稳定拒绝文案，不回显 Tenant 或存在性）、`冲突 409`（`409/412` 提示评审项已变化并重载）、`过期 401`（会话或验证挑战过期引导重新认证/重发挑战）、`超时`（保留决定草稿与幂等键，重新验证后安全重试）、`重试`（显式受控重试防重复提交）、`恢复`（提交成功后关闭弹框、清空验证码、更新权威列表并播报审计回执）。
-- **2026-12-14 实机与测试证据**：`final_step_65.png`（Identity 模块工作面与 Dialog/AlertDialog 验证）；`praxis-identity` 单元测试 `77/77` 通过；全部 8 个前端仓库 `tsc --noEmit` PASS；全仓 `0` 处原生 `<select>`/`<input type="checkbox">`/`<details>`；键盘操作评审 Drawer、发起评审 Dialog 与敏感决定二次验证 AlertDialog 及 `Escape` 焦点恢复验证通过；相对 Design Brief **0 偏差**。
+- **11 态完整对齐**：`加载`（主工作面骨架）、`空态`（说明无审查项并按权限提供发起入口）、`字段错误`（原位字段报错保留输入与焦点）、`服务错误`（稳定错误态+显式重试，不自动多次写入）、`无权限 403`（无能力展示拒绝态并隐藏写按钮）、`跨 Tenant 拒绝`（稳定拒绝文案，不回显 Tenant 或存在性）、`冲突 409`（`409/412` 提示审查项已变化并重载）、`过期 401`（会话或验证挑战过期引导重新认证/重发挑战）、`超时`（保留决定草稿与幂等键，重新验证后安全重试）、`重试`（显式受控重试防重复提交）、`恢复`（提交成功后关闭弹框、清空验证码、更新权威列表并播报审计回执）。
+- **2026-12-14 实机与测试证据**：`final_step_65.png`（Identity 模块工作面与 Dialog/AlertDialog 验证）；`praxis-identity` 单元测试 `77/77` 通过；全部 8 个前端仓库 `tsc --noEmit` PASS；全仓 `0` 处原生 `<select>`/`<input type="checkbox">`/`<details>`；键盘操作审查 Drawer、发起审查 Dialog 与敏感决定二次验证 AlertDialog 及 `Escape` 焦点恢复验证通过；相对 Design Brief **0 偏差**。

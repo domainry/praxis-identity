@@ -328,11 +328,14 @@ func TestEnterpriseManagementWithPostgres(t *testing.T) {
 		})
 		t.Run("oidc_management_and_login_start", func(t *testing.T) {
 			before := monitoringRecorder.Snapshot(time.Now())
-			exerciseOIDCLoginStart(t, request, observedBrowserOwner, origin, ssoFixtureOrigin, loginDomain)
+			complete := exerciseOIDCLoginStart(t, request, observedBrowserOwner, origin, ssoFixtureOrigin, loginDomain)
 			after := monitoringRecorder.Snapshot(time.Now())
 			if after.SSOAuthentication.Good-before.SSOAuthentication.Good != 2 ||
 				after.SSOCallbackAvailability != before.SSOCallbackAvailability || after.SSOManagementWrite.Good-before.SSOManagementWrite.Good != 1 {
 				t.Fatal("two OIDC starts and one management write must not add a completed callback")
+			}
+			if os.Getenv("PRAXIS_TEST_LOCAL_OIDC") == "1" {
+				t.Run("signed_callback", complete)
 			}
 		})
 		t.Run("tenant_domain_isolation", func(t *testing.T) {
@@ -545,7 +548,7 @@ func TestEnterpriseManagementWithPostgres(t *testing.T) {
 
 type identityFixtureRequest func(t *testing.T, method, path, idempotencyKey string, body any) *httptest.ResponseRecorder
 
-func exerciseOIDCLoginStart(t *testing.T, request identityFixtureRequest, owner http.Handler, origin, callbackOrigin, loginDomain string) {
+func exerciseOIDCLoginStart(t *testing.T, request identityFixtureRequest, owner http.Handler, origin, callbackOrigin, loginDomain string) func(*testing.T) {
 	t.Helper()
 	const providerKey = "corporate_oidc"
 	const providerBase = "/api/auth/providers/" + providerKey
@@ -564,7 +567,7 @@ func exerciseOIDCLoginStart(t *testing.T, request identityFixtureRequest, owner 
 	result := request(t, http.MethodPut, identityhttp.SSOManagementBasePath+"/providers/"+providerKey, "fixture-save-oidc", map[string]any{
 		"expected_revision": 0, "label": "Corporate OIDC", "type": "oidc",
 		"issuer": issuer, "auth_url": issuer + "/authorize", "token_url": issuer + "/token", "scope": scope,
-		"client_id": clientID, "client_secret": secret, "redirect_url": callback, "auto_create_users": false, "role_mappings": []any{},
+		"client_id": clientID, "client_secret": secret, "redirect_url": callback, "auto_create_users": true, "default_role_key": "member", "role_mappings": []any{},
 	})
 	readReviewResponse(t, result, http.StatusOK, &saved)
 	if !saved.Provider.Enabled || !saved.Provider.ClientSecretConfigured || saved.Provider.RedirectURL != callback ||
@@ -595,6 +598,9 @@ func exerciseOIDCLoginStart(t *testing.T, request identityFixtureRequest, owner 
 			t.Fatal("consecutive enterprise sign-ins must produce distinct states")
 		}
 		challenge = started
+	}
+	return func(t *testing.T) {
+		exerciseOIDCExchange(t, browser, challenge, issuer, clientID, secret, callback, returnURL, loginDomain)
 	}
 }
 

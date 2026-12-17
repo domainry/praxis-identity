@@ -1,3 +1,4 @@
+import {OrganizationMove} from "./OrganizationMove";
 import { organizationTree, organizationChoices } from "./organizations";
 import { OrganizationTree } from "./components/OrganizationTree";
 import { PageIntro } from "./components/PageIntro";
@@ -74,6 +75,7 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
   const [selected, setSelected] = useState<OrganizationUnit>();
   const [editing, setEditing] = useState<OrganizationUnit | null>();
   const [statusTarget, setStatusTarget] = useState<OrganizationUnit>();
+  const [move,setMove]=useState<{from:string,to:string}>()
   const [notice, setNotice] = useState<string>();
   const requestSequence = useRef(0);
   const treeSequence = useRef(0);
@@ -176,6 +178,9 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
       cell: ({ row }) => {
         const unit = row.original;
         const actions: RowAction[] = [];
+        if (host.openWorkflow && unit.status === "active") actions.push({
+          key: "department", label: "部门授权", onSelect: () => host.openWorkflow?.("department", unit.organizationUnitId),
+        });
         if (mayUpdate) {
           actions.push({ key: "edit", label: i18n.text("rowActionEdit"), onSelect: () => setEditing(unit) });
           actions.push({
@@ -239,7 +244,7 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
       {failure && loadState === "ready" ? <div className="pi-inline-error" role="alert"><AlertTriangle aria-hidden="true" size={17} />{organizationFailureMessage(failure, i18n)}</div> : null}
 
       <div className="pi-org-layout">
-      {loadState === "ready" && <OrganizationTree tree={tree} current={current?.organizationUnitId ?? ""} i18n={i18n}
+      {loadState === "ready" && <OrganizationTree move={mayUpdate?(from,to)=>setMove({from,to}):undefined} tree={tree} current={current?.organizationUnitId ?? ""} i18n={i18n}
         select={id => { setBranch(id); resetFilters(); }} />}
       <section className="pi-workspace pi-org-results" aria-label={i18n.text("organizationsTitle")} data-product-list-primary>
         {loadState === "ready" && <div className="pi-org-context">
@@ -319,6 +324,7 @@ export function OrganizationsPage({ host }: { host: PraxisIdentityHost }) {
         onChangeStatus={(item) => setStatusTarget(item)}
       />
       <OrganizationEditor open={editing !== undefined} record={editing ?? null} organizations={units} defaultParent={current?.status === "active" ? current.organizationUnitId : undefined} i18n={i18n} onOpenChange={(open) => { if (!open) setEditing(undefined); }} onSave={save} />
+      {move&&<OrganizationMove host={host} units={units} {...move} close={refresh=>{setMove(undefined);if(refresh)setRevision(n=>n+1)}}/>}
       <StatusDialog path={statusTarget && tree.paths.get(statusTarget.organizationUnitId)} target={statusTarget} i18n={i18n} onClose={() => setStatusTarget(undefined)} onConfirm={() => void changeStatus()} />
     </main>
   );

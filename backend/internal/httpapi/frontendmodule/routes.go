@@ -178,7 +178,7 @@ func validateDescriptor(value descriptor, asset []byte) error {
 		!exactLabels(value.Navigation[5].Labels, map[string]string{"en-US": "Single sign-on", "zh-CN": "单点登录", "ja-JP": "シングルサインオン"}) ||
 		!exactStrings(value.Navigation[5].RequiredCapabilities, ssoReadCapability) || value.Navigation[6].Group != "security" ||
 		value.Navigation[6].Key != "access-policies" || value.Navigation[6].Route != "/access-policies" || value.Navigation[6].Icon != "lock-keyhole" ||
-		!exactLabels(value.Navigation[6].Labels, map[string]string{"en-US": "Access governance", "zh-CN": "权限检查与评审", "ja-JP": "アクセスガバナンス"}) ||
+		!exactLabels(value.Navigation[6].Labels, map[string]string{"en-US": "Access governance", "zh-CN": "权限审查", "ja-JP": "アクセスガバナンス"}) ||
 		!exactStrings(value.Navigation[6].RequiredCapabilities, accessPolicyReadCapability) || value.Navigation[7].Group != "security" ||
 		value.Navigation[7].Key != "trusted-devices" || value.Navigation[7].Route != "/identity/trusted-devices" || value.Navigation[7].Icon != "laptop-key" ||
 		!exactLabels(value.Navigation[7].Labels, map[string]string{"en-US": "Trusted devices", "zh-CN": "可信设备", "ja-JP": "信頼済みデバイス"}) ||

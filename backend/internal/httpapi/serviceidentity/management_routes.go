@@ -31,9 +31,10 @@ type CreateManagedWorkloadKeyCommand struct {
 }
 
 type ListWorkloadKeysQuery struct {
-	TenantID string
-	After    domain.WorkloadKeyCursor
-	Limit    int
+	SubjectID string
+	TenantID  string
+	After     domain.WorkloadKeyCursor
+	Limit     int
 }
 
 type RevokeWorkloadKeyCommand struct {
@@ -188,13 +189,14 @@ func (routes *ManagementRoutes) list(response http.ResponseWriter, request *http
 	if !routes.allowManagementRequest(response, request, principal) {
 		return
 	}
-	limit, after, ok := managementListQuery(request.URL.Query())
+	valuesQuery := request.URL.Query()
+	limit, after, ok := managementListQuery(valuesQuery)
 	if !ok {
 		writeError(response, http.StatusBadRequest, "invalid_query")
 		return
 	}
 	values, err := routes.operations.ListWorkloadKeys(request.Context(), ListWorkloadKeysQuery{
-		TenantID: principal.TenantID, After: after, Limit: limit + 1,
+		TenantID: principal.TenantID, SubjectID: valuesQuery.Get("subject_id"), After: after, Limit: limit + 1,
 	})
 	if err != nil {
 		writeManagementDomainError(response, err)
@@ -393,7 +395,7 @@ func (routes *ManagementRoutes) decodeManagementInput(response http.ResponseWrit
 
 func managementListQuery(values url.Values) (int, domain.WorkloadKeyCursor, bool) {
 	for key, candidates := range values {
-		if key != "limit" && key != "after" || len(candidates) != 1 {
+		if key != "limit" && key != "after" && key != "subject_id" || len(candidates) != 1 || key == "subject_id" && !domain.ValidIdentity(candidates[0]) {
 			return 0, domain.WorkloadKeyCursor{}, false
 		}
 	}

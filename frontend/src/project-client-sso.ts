@@ -1,4 +1,4 @@
-import { ApiFailure, responseJSON } from "./project-client-transport";
+import { ApiFailure, responseJSON, responseNoContent } from "./project-client-transport";
 import { identityAudience, type PraxisIdentityHost } from "./contracts";
 
 export const ssoPermissions = {
@@ -153,9 +153,67 @@ const providerAllowedKeys = new Set([
   "ldap_first_name_attribute", "ldap_last_name_attribute", "ldap_bind_password_configured", "ldap_ca_certificate_configured",
 ]);
 
+export type SAMLPreview = {
+  entity:string;
+  redirect:string[];
+  post:string[];
+  certificates:Array<{sha256:string;expires:string;pem:string}>;
+  issues:string[];
+};
+
 export function ssoClient(host: PraxisIdentityHost) {
   const request = (path: string, init: RequestInit): Promise<Response> => host.request({ audience: identityAudience, path, init });
   return {
+  async directory(account:string,signal?:AbortSignal) {
+    const value=await responseJSON(await request(directoryPath(account),{method:"GET",headers:{Accept:"application/json"},signal}),2*1024*1024)
+    if(!isRecord(value)||!Array.isArray(value.keys)||!Array.isArray(value.events))invalidResponse()
+    const keys=value.keys.map(k=>{
+      if(!isRecord(k)||k.user_id!==account||typeof k.credential_id!=="string"||typeof k.status!=="string"||typeof k.expires_at!=="string"||"token" in k)invalidResponse()
+      return {id:k.credential_id,status:k.status,expires:k.expires_at,last:typeof k.last_used_at==="string"?k.last_used_at:""}
+    })
+    const events=value.events.map(e=>{
+      if(!isRecord(e)||typeof e.at!=="string"||typeof e.method!=="string"||typeof e.resource!=="string"||typeof e.status!=="number")invalidResponse()
+      return {at:e.at,method:e.method,resource:e.resource,status:e.status}
+    }).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))
+    return {keys,events}
+  },
+  async changeDirectory(account:string,action:"issue"|"rotate"|"revoke",id?:string){
+    const res=await request(directoryPath(account),{method:"POST",headers:mutationHeaders(),body:JSON.stringify({action,id})})
+    if(action==="revoke"){await responseNoContent(res);return ""}
+    const value=await responseJSON(res,4096)
+    if(!isRecord(value)||typeof value.token!=="string"||!value.token||value.token.length>1024)invalidResponse()
+    return value.token
+  },
+  async previewSAML(xml:string,signal?:AbortSignal):Promise<SAMLPreview>{
+    const response=await request(basePath+"/saml/metadata",{method:"POST",headers:mutationHeaders(),body:JSON.stringify({xml}),signal});
+    const value=await responseJSON(response,256*1024);
+    const texts=(v:unknown):v is string[]=>Array.isArray(v)&&v.every(item=>typeof item==="string");
+    if(!isRecord(value)||typeof value.entity!=="string"||!texts(value.redirect)||!texts(value.post)||!texts(value.issues)||
+       !Array.isArray(value.certificates)||value.certificates.length>4||!value.certificates.every(cert=>isRecord(cert)&&
+       typeof cert.pem==="string"&&cert.pem.startsWith("-----BEGIN CERTIFICATE-----")&&typeof cert.expires==="string"&&
+       typeof cert.sha256==="string"&&/^[A-F0-9]{64}$/.test(cert.sha256)))invalidResponse();
+    return value as SAMLPreview;
+  },
+
+  async discover(issuer: string, signal?: AbortSignal) {
+    const response = await request(basePath + "/oidc/discover", {
+      method: "POST", headers: mutationHeaders(), body: JSON.stringify({issuer}), signal,
+    });
+    const doc = await responseJSON(response, 32 * 1024);
+    const endpoint = (value: unknown): value is string => {
+      if (typeof value !== "string" || value.length > 2048) return false;
+      try {
+        const url = new URL(value);
+        return url.protocol === "https:" && !url.username && !url.password && !url.hash;
+      } catch { return false; }
+    };
+    if (!isRecord(doc) || doc.issuer !== issuer.replace(/\/\.well-known\/openid-configuration$/, "") ||
+        !endpoint(doc.issuer) || !endpoint(doc.authorization_endpoint) || !endpoint(doc.token_endpoint) ||
+        (doc.userinfo_endpoint !== undefined && !endpoint(doc.userinfo_endpoint))) invalidResponse();
+    return {issuer: doc.issuer, authorizationURL:doc.authorization_endpoint,
+      tokenURL:doc.token_endpoint, userInfoURL:doc.userinfo_endpoint ?? ""};
+  },
+
   async providers(signal?: AbortSignal): Promise<SSOProvider[]> {
     const response = await request(`${basePath}/providers`, { method: "GET", headers: { Accept: "application/json" }, signal });
     const value = await responseJSON(response, 512 * 1024);
@@ -298,3 +356,8 @@ function nonNegativeInteger(value: unknown): value is number { return typeof val
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean { const keys = Object.keys(value); return keys.length === expected.length && expected.every((key) => Object.prototype.hasOwnProperty.call(value, key)); }
 function invalidResponse(): never { throw new ApiFailure(502, "invalid_response"); }
+
+function directoryPath(account:string){
+ if(!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(account))invalidResponse()
+ return basePath+"/directory/"+encodeURIComponent(account)+"/tokens"
+}
