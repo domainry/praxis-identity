@@ -5,8 +5,8 @@
   "version": "0.10.48",
   "shell_contract_version": "praxis-console-shell-v1",
   "frontend_entry": "/praxis/modules/praxis-identity/0.10.48/praxis-identity-module.v0.10.48.js",
-  "content_digest_sha256": "fe4928a5853392377d8125c27a181e94033009fa43b75b3fd69f8abcd6d13442",
-  "integrity": "sha256-/kkopYUzkjd9gSXCehgelAMwCfpDt1s/1p+KvNbRNEI=",
+  "content_digest_sha256": "bd5e5d35ecfb0d4d45901ad61a985d099652b22a1c36eda831ea1a1f6b5ee4b5",
+  "integrity": "sha256-vV5dNez7DU1FkBrWGphdCZZSsiocNu2oMeoaH2te5LU=",
   "routes": [
     {
       "path": "/identity/workload-keys",
