@@ -343,7 +343,42 @@ func (binding *SQLStore) loadStoredWorkloadKeyWithLock(ctx context.Context, tran
 	}.Normalize(), nil
 }
 
+const maxExchangeSerializationRetries = 4
+
+func isRetryableSerializationError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var sqlStateErr interface{ SQLState() string }
+	if errors.As(err, &sqlStateErr) && sqlStateErr.SQLState() == "40001" {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "SQLSTATE 40001") || strings.Contains(msg, "could not serialize access")
+}
+
 func (binding *SQLStore) AuthorizeAndConsumeExchange(ctx context.Context, attempt domain.ExchangeAttempt, now time.Time) (domain.WorkloadKey, error) {
+	var lastErr error
+	for try := 0; try < maxExchangeSerializationRetries; try++ {
+		key, err := binding.authorizeAndConsumeExchangeOnce(ctx, attempt, now)
+		if err == nil {
+			return key, nil
+		}
+		if !isRetryableSerializationError(err) || try+1 >= maxExchangeSerializationRetries {
+			return domain.WorkloadKey{}, err
+		}
+		lastErr = err
+		backoff := time.Duration(try+1) * 15 * time.Millisecond
+		select {
+		case <-ctx.Done():
+			return domain.WorkloadKey{}, ctx.Err()
+		case <-time.After(backoff):
+		}
+	}
+	return domain.WorkloadKey{}, lastErr
+}
+
+func (binding *SQLStore) authorizeAndConsumeExchangeOnce(ctx context.Context, attempt domain.ExchangeAttempt, now time.Time) (domain.WorkloadKey, error) {
 	transaction, err := binding.profile.BeginWrite(ctx, binding.database)
 	if err != nil {
 		return domain.WorkloadKey{}, err
