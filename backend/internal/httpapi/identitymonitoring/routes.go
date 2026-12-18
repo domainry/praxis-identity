@@ -13,6 +13,7 @@ import (
 	"github.com/domainry/domainry-monitoring-sdk/contract"
 	"github.com/domainry/domainry-monitoring-sdk/modulehost"
 	"github.com/domainry/domainry-monitoring-sdk/openmetrics"
+	"github.com/domainry/praxis-identity/internal/observability"
 	serviceidentity "github.com/domainry/praxis-identity/internal/domain/serviceidentity"
 )
 
@@ -131,6 +132,7 @@ func (routes *Routes) metrics(response http.ResponseWriter, request *http.Reques
 		writeError(response, http.StatusServiceUnavailable, "monitoring.metrics_unavailable")
 		return
 	}
+	observability.WriteOTLPMetrics(&output, "praxis-identity")
 	response.Header().Set("Content-Type", "application/openmetrics-text; version=1.0.0; charset=utf-8")
 	response.WriteHeader(http.StatusOK)
 	_, _ = response.Write(output.Bytes())
